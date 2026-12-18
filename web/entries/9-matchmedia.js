@@ -22,6 +22,7 @@ import { convertQuery, RANGE_TEST } from '../mediaq.js';
     return orig.apply(window, arguments);
   };
   wrapped.__smRange = true;
+  wrapped.__smNative = orig;   // feature checks (caps.js) must see the real Safari, not this fix
   try { Object.defineProperty(wrapped, 'name', { value: 'matchMedia' }); } catch (e) {}
   window.matchMedia = wrapped;
 })();

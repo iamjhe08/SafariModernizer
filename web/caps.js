@@ -10,7 +10,12 @@ const S = (t) => {
   catch (e) { return false; }
 };
 const MQ = (q) => {
-  try { return typeof matchMedia === 'function' && !!matchMedia(q).matches; }
+  // Ask the browser's own matchMedia: the tweak wraps it to understand range
+  // queries, which would make this Safari look like it supports them.
+  try {
+    const f = typeof matchMedia === 'function' ? (matchMedia.__smNative || matchMedia) : null;
+    return !!f && !!f.call(window, q).matches;
+  }
   catch (e) { return false; }
 };
 const G = (name) => { try { return typeof window !== 'undefined' && typeof window[name] !== 'undefined'; } catch (e) { return false; } };

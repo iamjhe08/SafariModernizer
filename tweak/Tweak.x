@@ -230,7 +230,7 @@ static void SMSetTabUA(WKWebView *wv, NSString *ua) {
         if (caches) {
             // Rewrites saved by older versions are not reused: bump kSMCacheVer
             // whenever the CSS/JS rewriter changes its output.
-            static const int kSMCacheVer = 16;
+            static const int kSMCacheVer = 17;
             for (int v = 1; v < kSMCacheVer; v++)
                 [[NSFileManager defaultManager] removeItemAtPath:[caches stringByAppendingPathComponent:[NSString stringWithFormat:@"SafariModernizer-v%d", v]] error:nil];
             _diskDir = [caches stringByAppendingPathComponent:[NSString stringWithFormat:@"SafariModernizer-v%d", kSMCacheVer]];

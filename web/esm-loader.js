@@ -19,6 +19,7 @@ export function startModuleLoader(bridge) {
   const BAD_KEY = 'sm-native-bad';
   const bad = new Set();
   try { JSON.parse(localStorage.getItem(BAD_KEY) || '[]').forEach((u) => bad.add(u)); } catch (e) {}
+  const FAST = true;
   const saveBad = (u) => {
     bad.add(u);
     try { localStorage.setItem(BAD_KEY, JSON.stringify(Array.from(bad).slice(-400))); } catch (e) {}
@@ -165,7 +166,7 @@ export function startModuleLoader(bridge) {
     if (stack.has(url)) return false;
     stack.add(url);
     const kids = r.deps.map((d) => needs(d, stack));   // every dep, so each gets its own answer
-    const v = !!(bad.has(url) || r.info.needsSelf || r.remap || kids.some(Boolean));
+    const v = !!((FAST && bad.has(url)) || r.info.needsSelf || r.remap || kids.some(Boolean));
     stack.delete(url);
     if (!stack.size || v) r.needs = v;
     return v;
@@ -273,7 +274,7 @@ export function startModuleLoader(bridge) {
     step();
   }
   const kick = () => setTimeout(warmUp, 1500);
-  if (document.readyState === 'complete') kick(); else window.addEventListener('load', kick, { once: true });
+  if (FAST) { if (document.readyState === 'complete') kick(); else window.addEventListener('load', kick, { once: true }); }
 
   async function run(url) {
     const r = R.get(url);
@@ -288,8 +289,7 @@ export function startModuleLoader(bridge) {
       });
       return r.done;
     }
-    prewarm(url);
-    noteWarm(url);
+    if (FAST) { prewarm(url); noteWarm(url); }
     r.running = true;
     const ns = makeNs(r);
     const t0 = performance.now();
@@ -345,6 +345,7 @@ export function startModuleLoader(bridge) {
 
   // ---------- roots ----------
   const seen = new WeakSet();
+  let rootQueue = Promise.resolve();
   let inlineN = 0;
 
   // Safari reports a module file whose imports need the page's import map as a
@@ -375,8 +376,17 @@ export function startModuleLoader(bridge) {
       r.inline = script.textContent;
       r.base = document.baseURI;
     }
+    // Fetch right away, but run one page script at a time, in the order they
+    // arrived (like real module scripts). Two graphs run side by side would let
+    // the second one read a shared module (webpack's core) before it is set up.
+    const loading = loadGraph(url);
+    loading.catch(() => {});
+    const turn = rootQueue;
+    let release;
+    rootQueue = new Promise((res) => { release = res; });
     try {
-      await loadGraph(url);
+      await turn;
+      await loading;
       const r = R.get(url);
       if (!needs(url, new Set())) {
         // Safari ran it natively, unless this tag already failed: then it's
@@ -397,7 +407,7 @@ export function startModuleLoader(bridge) {
       finish(script, false);
       const label = script.src ? (/^data:/i.test(script.src) ? 'inline data: module' : script.src.split('/').pop().slice(0, 80)) : 'inline';
       smlog(('module failed: ' + label + ': ' + (e && e.message) + stackWhere(e)).slice(0, 1500));
-    }
+    } finally { release(); }
   }
 
   async function scanAll() {
