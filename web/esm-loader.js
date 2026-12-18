@@ -6,7 +6,7 @@
 // through import(), so nothing runs twice.
 import { transformModule, quickScan, quickDeps, isBare } from './esm-transform.js';
 import { timed } from './safety.js';
-import { smlog } from './debug.js';
+import { smlog, stackWhere } from './debug.js';
 
 export function startModuleLoader(bridge) {
   if (window.__smesm) return;
@@ -14,6 +14,15 @@ export function startModuleLoader(bridge) {
   if (typeof HTMLScriptElement !== 'undefined' && HTMLScriptElement.supports && HTMLScriptElement.supports('importmap')) return;
 
   const R = new Map();            // url -> record
+  // Files Safari failed to import natively on an earlier visit: go straight to the
+  // rewritten copy next time instead of fetching and failing again (about 50 per page on claude.ai)
+  const BAD_KEY = 'sm-native-bad';
+  const bad = new Set();
+  try { JSON.parse(localStorage.getItem(BAD_KEY) || '[]').forEach((u) => bad.add(u)); } catch (e) {}
+  const saveBad = (u) => {
+    bad.add(u);
+    try { localStorage.setItem(BAD_KEY, JSON.stringify(Array.from(bad).slice(-400))); } catch (e) {}
+  };
   const map = { imports: {}, scopes: {} };
   let mapRead = false;
 
@@ -155,7 +164,8 @@ export function startModuleLoader(bridge) {
     if (r.needs != null) return r.needs;
     if (stack.has(url)) return false;
     stack.add(url);
-    const v = !!(r.info.needsSelf || r.remap || r.deps.some((d) => needs(d, stack)));
+    const kids = r.deps.map((d) => needs(d, stack));   // every dep, so each gets its own answer
+    const v = !!(bad.has(url) || r.info.needsSelf || r.remap || kids.some(Boolean));
     stack.delete(url);
     if (!stack.size || v) r.needs = v;
     return v;
@@ -211,6 +221,8 @@ export function startModuleLoader(bridge) {
   }
   function defineNow(r) {
     const code = r.info.code;
+    // kept so the page log can show the code at a line named in an error stack
+    try { const l = window.__smEvals || (window.__smEvals = []); if (l.length < 80) l.push({ name: r.url, code }); } catch (e) {}
     return (bridge
       ? bridge.postMessage({ op: 'eval', code })
       : Promise.resolve((0, eval)(code))
@@ -224,37 +236,101 @@ export function startModuleLoader(bridge) {
     return (r.ns = ns);
   }
 
+  // Fetch and define every rewritten module of a graph at once. Running them (their
+  // order matters) stays one by one, but waiting for each one's code in turn was slow.
+  function prewarm(url) {
+    const r = R.get(url);
+    if (!r || r.warmed) return;
+    r.warmed = true;
+    if (r.needs && r.info) define(r).catch(() => {});
+    (r.deps || []).forEach(prewarm);
+  }
+
+  // Modules this page ran rewritten are remembered. Next visit, once the page has
+  // settled, they are fetched and set up in the background (not run), so the first
+  // message doesn't wait for dozens of them at the moment it is sent.
+  const WARM_KEY = 'sm-warm-list';
+  let warmList = [];
+  try { warmList = JSON.parse(localStorage.getItem(WARM_KEY) || '[]'); } catch (e) {}
+  const warmSeen = new Set(warmList);
+  let warmTimer = 0;
+  function noteWarm(url) {
+    if (/^data:|#sm-inline/.test(url) || warmSeen.has(url)) return;
+    warmSeen.add(url);
+    warmList.push(url);
+    if (warmList.length > 220) warmList = warmList.slice(-220);
+    clearTimeout(warmTimer);
+    warmTimer = setTimeout(() => { try { localStorage.setItem(WARM_KEY, JSON.stringify(warmList)); } catch (e) {} }, 3000);
+  }
+  function warmUp() {
+    const todo = warmList.slice().filter((u) => !R.has(u) || !R.get(u).warmed);
+    let i = 0, count = 0;
+    const step = () => {
+      if (i >= todo.length) { if (count) smlog('background setup done for ' + count + ' modules'); return; }
+      const batch = todo.slice(i, i += 5);
+      Promise.all(batch.map((u) => loadGraph(u).then(() => { if (R.get(u) && R.get(u).info) { needs(u, new Set()); prewarm(u); count++; } }).catch(() => {}))).then(() => setTimeout(step, 120));
+    };
+    step();
+  }
+  const kick = () => setTimeout(warmUp, 1500);
+  if (document.readyState === 'complete') kick(); else window.addEventListener('load', kick, { once: true });
+
   async function run(url) {
     const r = R.get(url);
+    if (window.__smTraceRun && window.__smTraceRun++ < 60) smlog('run ' + url.split('/').pop() + ' needs=' + r.needs + ' deps=' + (r.deps ? r.deps.length : 'none'));
     if (r.running && !r.finished) return r.ns;   // cycle: hand back the partly filled namespace
     if (r.done) return r.done;
     if (!r.needs) {
       r.done = import(url).catch((e) => {
         smlog('native import failed, running shimmed: ' + url.split('/').pop() + ' (' + e.message + ')');
+        saveBad(url);
         r.needs = true; r.done = null; return run(url);
       });
       return r.done;
     }
+    prewarm(url);
+    noteWarm(url);
     r.running = true;
     const ns = makeNs(r);
+    const t0 = performance.now();
     r.done = (async () => {
+      // Like real modules: bind the exports first, then run the imports, then the body.
+      // A module that imports one still being set up (a cycle) sees its exports already.
       const depNs = [];
-      for (let k = 0; k < r.deps.length; k++) depNs[k] = await run(r.deps[k]);
+      for (let k = 0; k < r.deps.length; k++) {
+        const d = R.get(r.deps[k]);
+        depNs[k] = d && d.needs ? makeNs(d) : await run(r.deps[k]);
+      }
       await define(r);
+      const lateStars = [];
       const exportFn = (getters, stars) => {
         for (const k in getters) Object.defineProperty(ns, k, { get: getters[k], enumerable: true, configurable: true });
-        stars.forEach((k) => {
+        stars.forEach((k) => lateStars.push(k));
+      };
+      let open, fail;
+      const gate = new Promise((res, rej) => { open = res; fail = rej; });
+      const meta = { url: r.inline != null ? document.baseURI : r.url, resolve: (s) => resolve(s, r.base || r.url) };
+      const dyn = (spec) => dynImport(spec, r.base || r.url);
+      const body = r.fn(depNs, exportFn, meta, dyn, gate);     // runs up to the gate
+      body.catch(() => {});
+      try {
+        for (let k = 0; k < r.deps.length; k++) {
+          const d = R.get(r.deps[k]);
+          if (d && d.needs) await run(r.deps[k]);
+        }
+        lateStars.forEach((k) => {
           const src = depNs[k];
           for (const key in src) {
             if (key === 'default' || Object.prototype.hasOwnProperty.call(ns, key)) continue;
             Object.defineProperty(ns, key, { get: () => src[key], enumerable: true, configurable: true });
           }
         });
-      };
-      const meta = { url: r.inline != null ? document.baseURI : r.url, resolve: (s) => resolve(s, r.base || r.url) };
-      const dyn = (spec) => dynImport(spec, r.base || r.url);
-      await r.fn(depNs, exportFn, meta, dyn);
+        open();
+      } catch (e) { fail(e); throw e; }
+      await body;
       r.finished = true;
+      const dt = Math.round(performance.now() - t0);
+      if (dt > 400) smlog('slow module (' + dt + ' ms incl. its imports): ' + url.split('/').pop().slice(0, 50));
       return ns;
     })();
     return r.done;
@@ -270,6 +346,23 @@ export function startModuleLoader(bridge) {
   // ---------- roots ----------
   const seen = new WeakSet();
   let inlineN = 0;
+
+  // Safari reports a module file whose imports need the page's import map as a
+  // failed load, and the page reacts (retry, then "couldn't load some features").
+  // When the tweak runs that module itself, hold that report back and say "load"
+  // once the tweak's run succeeded; if it fails too, pass the failure on.
+  const finish = (script, ok) => {
+    if (ok === true) script.__smOk = 1;
+    if (ok === false) script.__smBad = 1;
+    if (!script.__smErrSeen || script.__smSent) return;
+    if (!script.__smOk && !script.__smBad) return;
+    script.__smSent = 1;
+    clearTimeout(script.__smTimer);
+    try {
+      if (script.__smOk) { script.dispatchEvent(new Event('load')); smlog('told the page its module loaded (' + (script.src || '').split('/').pop().slice(0, 40) + ')'); }
+      else { script.__smPass = 1; script.dispatchEvent(new Event('error')); }
+    } catch (e) {}
+  };
 
   async function root(script) {
     if (seen.has(script)) return;
@@ -299,9 +392,11 @@ export function startModuleLoader(bridge) {
       await run(url);
       smlog('ran module graph: ' + (script.src ? script.src.split('/').pop() : 'inline') + ' (' + todo.length + ' modules)');
       patchRuntimes();
+      finish(script, true);
     } catch (e) {
+      finish(script, false);
       const label = script.src ? (/^data:/i.test(script.src) ? 'inline data: module' : script.src.split('/').pop().slice(0, 80)) : 'inline';
-      smlog('module failed: ' + label + ': ' + (e && e.message));
+      smlog(('module failed: ' + label + ': ' + (e && e.message) + stackWhere(e)).slice(0, 1500));
     }
   }
 
@@ -327,6 +422,19 @@ export function startModuleLoader(bridge) {
     // event on its <script type="module">, with no message (loadout.tf)
     const t = e.target;
     if (t && t !== window && t.localName === 'script') {
+      if (t.type === 'module' && t.src && !t.__smPass && (active || document.querySelector('script[type="importmap"]'))) {
+        // hold the report back until the tweak has tried the module itself
+        t.__smFailed = 1;
+        t.__smErrSeen = 1;
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        if (!active) activate('a module file failed (' + t.src.split('/').pop().slice(0, 60) + ')');
+        else root(t);
+        clearTimeout(t.__smTimer);
+        t.__smTimer = setTimeout(() => finish(t, false), 20000);
+        finish(t);
+        return;
+      }
       if (t.type === 'module' && t.src) t.__smFailed = 1;
       if (!active && t.type === 'module' && t.src) activate('a module file failed (' + t.src.split('/').pop().slice(0, 60) + ')');
       return;
@@ -348,4 +456,101 @@ export function startModuleLoader(bridge) {
       else if (active && n.type === 'module') root(n);
     }
   }).observe(document, { childList: true, subtree: true });
+
+  // Some pages load their own chunks through a global helper instead of
+  // import() in each file (claude.ai: window.$lk$.import). Safari 15.1 rejects a
+  // chunk it can't parse (regex lookbehind, class static blocks), and the page
+  // answers with "couldn't load some features". When that happens, run the chunk
+  // through this loader instead and hand the page its module object.
+  (function () {
+    const done = new WeakSet();
+    let failedLogged = 0, okLogged = 0, calls = 0, pend = 0;
+    const baseURL = () => { const s = document.querySelector('script[type="module"][src]'); return s ? s.src : document.baseURI; };
+    const looksUnparsable = (err) => err instanceof SyntaxError || /SyntaxError|Unexpected|regular expression|Importing a module script failed/i.test(String((err && err.message) || err));
+    const wrapFn = (f) => {
+      if (typeof f !== 'function' || f.__smWrapped || f.__smw) return f;
+      const w = function (spec) {
+        let p;
+        const nm = String(spec).split('/').pop().slice(0, 50);
+        let settled = false;
+        if (calls++ < 14) smlog('chunk import called: ' + nm);
+        try { p = f.apply(this, arguments); } catch (err) { p = Promise.reject(err); }
+        Promise.resolve(p).then(() => { settled = true; }, () => { settled = true; });
+        setTimeout(() => { if (!settled && pend++ < 8) smlog('chunk import STILL PENDING after 4s: ' + nm); }, 4000);
+        if (okLogged < 10) Promise.resolve(p).then(() => { if (okLogged++ < 10) smlog('chunk import ok: ' + String(spec).split('/').pop().slice(0, 50)); }, () => {});
+        return Promise.resolve(p).catch((err) => {
+          if (failedLogged++ < 6) smlog('chunk import rejected: ' + String(spec).split('/').pop().slice(0, 50) + ' (' + String((err && err.name) || '') + ': ' + String((err && err.message) || err).slice(0, 80) + ')');
+          if (typeof spec !== 'string' || !looksUnparsable(err)) throw err;
+          smlog('chunk failed natively, running it through the tweak: ' + spec.split('/').pop().slice(0, 50) + ' (' + String((err && err.message) || err).slice(0, 60) + ')');
+          return dynImport(spec, baseURL());
+        });
+      };
+      w.__smWrapped = 1;
+      return w;
+    };
+    const hook = (o) => {
+      if (!o || typeof o !== 'object' || done.has(o)) return;
+      done.add(o);
+      smlog('hooked the page\'s chunk loader ($lk$.import is ' + typeof o.import + ')');
+      let fn = wrapFn(o.import);
+      try {
+        Object.defineProperty(o, 'import', { configurable: true, enumerable: true, get: () => fn, set: (v) => { fn = wrapFn(v); } });
+      } catch (e) { try { o.import = fn; } catch (e2) {} }
+    };
+    try {
+      if (typeof window.__smChunkReadyResolve === 'function') {
+        window.__smChunkReadyResolve((spec, err) => {
+          smlog('chunk failed natively, running it through the tweak: ' + String(spec).split('/').pop().slice(0, 50) + ' (' + String((err && err.message) || err).slice(0, 60) + ')');
+          return dynImport(spec, baseURL());
+        });
+        smlog('chunk fallback ready');
+      }
+    } catch (e) {}
+    let cur = window.$lk$;
+    try {
+      Object.defineProperty(window, '$lk$', { configurable: true, enumerable: true, get: () => cur, set: (v) => { cur = v; try { hook(v); } catch (e) {} } });
+    } catch (e) { /* already a plain global: hooked below instead */ }
+    try { if (cur !== undefined) hook(cur); } catch (e) {}
+    // in case the page creates it a little later in some other way
+    const again = () => { try { if (window.$lk$ !== undefined) hook(window.$lk$); } catch (e) {} };
+    setTimeout(again, 0);
+    document.addEventListener('DOMContentLoaded', again);
+    // poll for a while: also catches the helper being swapped in some other way
+    let polls = 0;
+    const iv = setInterval(() => {
+      again();
+      try {
+        const o = window.$lk$;
+        if (o && typeof o === 'object' && typeof o.import === 'function' && !o.import.__smWrapped && !o.import.__smw) {
+          const w = wrapFn(o.import);
+          try { Object.defineProperty(o, 'import', { configurable: true, enumerable: true, writable: true, value: w }); } catch (e) { try { o.import = w; } catch (e2) {} }
+          if (!o.import.__smWrapped && !o.import.__smw) {
+            // the page's object is locked: stand in for the whole global instead
+            const px = new Proxy({}, {
+              get: (t, k) => (k === 'import' ? w : Reflect.get(o, k)),
+              set: (t, k, v) => Reflect.set(o, k, v),
+              has: (t, k) => k in o,
+              ownKeys: () => Reflect.ownKeys(o),
+              getOwnPropertyDescriptor: (t, k) => { const d = Reflect.getOwnPropertyDescriptor(o, k); if (d) { d.configurable = true; if ('value' in d) d.value = k === 'import' ? w : d.value; } return d; },
+              deleteProperty: (t, k) => Reflect.deleteProperty(o, k),
+            });
+            done.add(px);
+            let ok = false;
+            try { cur = px; ok = window.$lk$ === px; } catch (e) {}
+            if (!ok) { try { window.$lk$ = px; ok = window.$lk$ === px; } catch (e) {} }
+            smlog('replaced $lk$ with a stand-in: ' + (ok ? 'yes' : 'NO, could not'));
+            clearInterval(iv);
+            return;
+          }
+          smlog('wrapped $lk$.import late (poll)');
+        }
+      } catch (e) {}
+      if (++polls > 200) clearInterval(iv);
+    }, 50);
+    // modulepreload links that fail
+    let linkErrs = 0;
+    addEventListener('error', (ev) => {
+      try { const t = ev.target; if (t && t.tagName === 'LINK' && linkErrs++ < 8) smlog('preload link failed: ' + String(t.href).split('/').pop()); } catch (e) {}
+    }, true);
+  })();
 }

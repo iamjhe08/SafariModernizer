@@ -54,6 +54,26 @@
     };
   }
 
+  // Array.fromAsync (Safari 16.4). Some sites also use its absence as the
+  // signal that a script syntax error means "your browser is too old".
+  if (!Array.fromAsync) {
+    Object.defineProperty(Array, 'fromAsync', {
+      configurable: true, writable: true, value: async function fromAsync(items, mapfn, thisArg) {
+        const C = typeof this === 'function' ? this : Array;
+        const out = [];
+        let i = 0;
+        if (items != null && (items[Symbol.asyncIterator] || items[Symbol.iterator])) {
+          for await (const v of items) { out.push(mapfn ? await mapfn.call(thisArg, v, i) : v); i++; }
+        } else {
+          const len = (items && items.length) >>> 0;
+          for (; i < len; i++) { const v = await items[i]; out.push(mapfn ? await mapfn.call(thisArg, v, i) : v); }
+        }
+        if (C === Array) return out;
+        try { const o = new C(out.length); out.forEach((v, k) => { o[k] = v; }); return o; } catch (e) { return out; }
+      }
+    });
+  }
+
   // Element.checkVisibility (Safari 17.4)
   if (w.Element && !Element.prototype.checkVisibility) {
     Element.prototype.checkVisibility = function () {

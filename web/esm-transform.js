@@ -59,8 +59,16 @@ function literalLookbehind(src) {
   }
   return false;
 }
+// Safari 15.1 mishandles ??= ||= &&= on private fields (this.#x ??= v leaves it
+// unset), which x.com's tweet tracker relies on. a ??= b is written out as a ?? (a = b).
+const PRIV_LOGICAL = /#[A-Za-z_$][\w$]*\s*(?:\?\?|\|\||&&)=/;
+// claude.ai's own chunk loader (a module that sets $lk$.import) loads every feature
+// file with a native import() that Safari 15.1 refuses for some of them, and its
+// modules hold a private copy of that function, so it can't be hooked from outside.
+// Running the loader module itself through this tweak routes those imports here.
+const PAGE_LOADER = /\$lk\$\.import\s*=\s*[A-Za-z_$]/;
 export function needsSyntaxFix(src) {
-  return (BAD_REGEX.test(src) && literalLookbehind(src)) || /\bstatic\s*\{/.test(src);
+  return (BAD_REGEX.test(src) && literalLookbehind(src)) || /\bstatic\s*\{/.test(src) || PRIV_LOGICAL.test(src) || PAGE_LOADER.test(src);
 }
 
 function syntaxEdits(ast, src, edits) {
@@ -69,6 +77,17 @@ function syntaxEdits(ast, src, edits) {
     if (n.type === 'Literal' && n.regex && (BAD_REGEX.test(n.regex.pattern) || n.regex.flags.includes('v'))) {
       edits.push({ s: n.start, e: n.end, t: '(new RegExp(' + JSON.stringify(n.regex.pattern) + ',' + JSON.stringify(n.regex.flags) + '))' });
       changed = true;
+    } else if (n.type === 'AssignmentExpression' && (n.operator === '??=' || n.operator === '||=' || n.operator === '&&=') &&
+      n.left.type === 'MemberExpression' && n.left.property.type === 'PrivateIdentifier' && n.left.object.type === 'ThisExpression') {
+      // touch only the operator and the very end: the right side may sit in parentheses
+      const L = src.slice(n.left.start, n.left.end);
+      const op = src.indexOf(n.operator, n.left.end);
+      if (op >= 0 && /^\s*$/.test(src.slice(n.left.end, op)) && op < n.right.start) {
+        edits.push({ s: n.start, e: n.start, t: '(' });
+        edits.push({ s: op, e: op + 3, t: n.operator.slice(0, -1) + ' (' + L + ' =' });
+        edits.push({ s: n.end, e: n.end, t: '))' });
+        changed = true;
+      }
     } else if (n.type === 'StaticBlock') {
       const brace = src.indexOf('{', n.start);
       edits.push({ s: n.start, e: brace + 1, t: 'static __smsb' + (sb++) + '=(()=>{' });
@@ -178,7 +197,8 @@ export function quickScan(src) {
 }
 
 // Module -> { deps: [specifiers], needsSelf, code }
-// code is: __smdefine(url, async function(__i,__e,__m,__d){...})
+// code is: __smdefine(url, async function(__smI,__smE,__smM,__smD,__smG){...})
+// Exports are defined first, then the function waits on __smG until its imports have run (like real modules, so import cycles work)
 export function transformModule(src, url) {
   const ast = Parser.parse(src, { ecmaVersion: 'latest', sourceType: 'module', allowHashBang: true });
   const deps = [];
@@ -195,10 +215,10 @@ export function transformModule(src, url) {
     if (n.type === 'ImportDeclaration') {
       const i = depIdx(n.source.value);
       for (const sp of n.specifiers) {
-        if (sp.type === 'ImportNamespaceSpecifier') header.push('const ' + sp.local.name + '=__i[' + i + '];');
+        if (sp.type === 'ImportNamespaceSpecifier') header.push('const ' + sp.local.name + '=__smI[' + i + '];');
         else {
           const imported = sp.type === 'ImportDefaultSpecifier' ? 'default' : nameOf(sp.imported);
-          bindings.set(sp.local.name, '__i[' + i + '][' + JSON.stringify(imported) + ']');
+          bindings.set(sp.local.name, '__smI[' + i + '][' + JSON.stringify(imported) + ']');
         }
       }
       edits.push({ s: n.start, e: n.end, t: '' });
@@ -212,7 +232,7 @@ export function transformModule(src, url) {
         edits.push({ s: n.start, e: d.start, t: '' });
       } else if (n.source) {
         const i = depIdx(n.source.value);
-        n.specifiers.forEach((sp) => getters.push([nameOf(sp.exported), '__i[' + i + '][' + JSON.stringify(nameOf(sp.local)) + ']']));
+        n.specifiers.forEach((sp) => getters.push([nameOf(sp.exported), '__smI[' + i + '][' + JSON.stringify(nameOf(sp.local)) + ']']));
         edits.push({ s: n.start, e: n.end, t: '' });
       } else {
         n.specifiers.forEach((sp) => getters.push([nameOf(sp.exported), nameOf(sp.local)]));
@@ -220,7 +240,7 @@ export function transformModule(src, url) {
       }
     } else if (n.type === 'ExportAllDeclaration') {
       const i = depIdx(n.source.value);
-      if (n.exported) getters.push([nameOf(n.exported), '__i[' + i + ']']);
+      if (n.exported) getters.push([nameOf(n.exported), '__smI[' + i + ']']);
       else stars.push(i);
       edits.push({ s: n.start, e: n.end, t: '' });
     } else if (n.type === 'ExportDefaultDeclaration') {
@@ -241,65 +261,118 @@ export function transformModule(src, url) {
   // namespace, unless the same name is declared somewhere else in the module
   // (then fall back to a one-time copy, which is fine for bundler output).
   if (bindings.size) {
-    const declared = new Set();
-    for (const n of nodes(ast)) {
-      if (n.type === 'VariableDeclarator') patternNames(n.id, []).forEach((x) => declared.add(x));
-      else if (/Function/.test(n.type)) { if (n.id) declared.add(n.id.name); n.params.forEach((p) => patternNames(p, []).forEach((x) => declared.add(x))); }
-      else if ((n.type === 'ClassDeclaration' || n.type === 'ClassExpression') && n.id) declared.add(n.id.name);
-      else if (n.type === 'CatchClause' && n.param) patternNames(n.param, []).forEach((x) => declared.add(x));
-    }
-    const live = new Map();
-    bindings.forEach((expr, name) => {
-      if (declared.has(name)) header.push('const ' + name + '=' + expr + ';');
-      else live.set(name, expr);
-    });
-    if (live.size) {
-      const visit = (node, parent, key) => {
-        if (!node || typeof node.type !== 'string') return;
-        if (node.type === 'ImportDeclaration' || (node.type === 'ExportNamedDeclaration' && !node.declaration)) return;
-        if (node.type === 'Property' && node.shorthand && node.value.type === 'Identifier' && live.has(node.value.name) && parent && parent.type === 'ObjectExpression') {
-          edits.push({ s: node.start, e: node.end, t: node.key.name + ':' + live.get(node.value.name) });
-          return;
+    // Find which names each scope declares, in one pass, so a reference to an
+    // import is only left alone where a local of the same name really shadows it
+    const scopes = new Map();
+    const addAll = (set, pat) => patternNames(pat, []).forEach((x) => set.add(x));
+    const collect = (node, fn, blk) => {
+      if (!node || typeof node.type !== 'string') return;
+      const t = node.type;
+      if (t === 'FunctionDeclaration' || t === 'FunctionExpression' || t === 'ArrowFunctionExpression') {
+        const S = new Set();
+        scopes.set(node, S);
+        if (node.id) { if (t === 'FunctionDeclaration') blk.add(node.id.name); else S.add(node.id.name); }
+        node.params.forEach((q) => addAll(S, q));
+        node.params.forEach((q) => collect(q, S, S));
+        if (node.body.type === 'BlockStatement') node.body.body.forEach((c) => collect(c, S, S));
+        else collect(node.body, S, S);
+        return;
+      }
+      if (t === 'StaticBlock') {
+        const S = new Set();
+        scopes.set(node, S);
+        node.body.forEach((c) => collect(c, S, S));
+        return;
+      }
+      let b2 = blk;
+      if (t === 'BlockStatement' || t === 'ForStatement' || t === 'ForInStatement' || t === 'ForOfStatement' || t === 'SwitchStatement') {
+        b2 = new Set();
+        scopes.set(node, b2);
+      } else if (t === 'CatchClause') {
+        b2 = new Set();
+        scopes.set(node, b2);
+        if (node.param) addAll(b2, node.param);
+      } else if (t === 'ClassDeclaration' || t === 'ClassExpression') {
+        if (node.id) {
+          if (t === 'ClassDeclaration') blk.add(node.id.name);
+          const K = new Set([node.id.name]);
+          scopes.set(node, K);
         }
-        if (node.type === 'Identifier' && live.has(node.name)) {
-          const skip = parent && (
-            (parent.type === 'MemberExpression' && key === 'property' && !parent.computed) ||
-            ((parent.type === 'Property' || parent.type === 'MethodDefinition' || parent.type === 'PropertyDefinition') && key === 'key' && !parent.computed) ||
-            parent.type === 'LabeledStatement' || parent.type === 'BreakStatement' || parent.type === 'ContinueStatement' ||
-            parent.type === 'MetaProperty');
-          if (!skip) {
-            const isWrite = parent && ((parent.type === 'AssignmentExpression' && key === 'left') || parent.type === 'UpdateExpression');
-            edits.push({ s: node.start, e: node.end, t: isWrite ? node.name : '(' + live.get(node.name) + ')' });
-          }
-          return;
+      } else if (t === 'VariableDeclaration') {
+        const target = node.kind === 'var' ? fn : blk;
+        node.declarations.forEach((d) => addAll(target, d.id));
+      }
+      for (const k in node) {
+        if (k === 'start' || k === 'end' || k === 'loc' || k === 'type') continue;
+        const v = node[k];
+        if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) if (v[i] && typeof v[i].type === 'string') collect(v[i], fn, b2); }
+        else if (v && typeof v.type === 'string') collect(v, fn, b2);
+      }
+    };
+    const top = new Set();
+    ast.body.forEach((n) => collect(n, top, top));
+
+    const live = bindings;
+    const chain = [];
+    const shadowed = (name) => { for (let i = chain.length - 1; i >= 0; i--) if (chain[i].has(name)) return true; return false; };
+    const visit = (node, parent, key) => {
+      if (!node || typeof node.type !== 'string') return;
+      if (node.type === 'ImportDeclaration' || (node.type === 'ExportNamedDeclaration' && !node.declaration)) return;
+      const sc = scopes.get(node);
+      if (sc) chain.push(sc);
+      if (node.type === 'Property' && node.shorthand && node.value.type === 'Identifier' && live.has(node.value.name) && parent && parent.type === 'ObjectExpression' && !shadowed(node.value.name)) {
+        edits.push({ s: node.start, e: node.end, t: node.key.name + ':(0,' + live.get(node.value.name) + ')' });
+      } else if (node.type === 'Identifier' && live.has(node.name)) {
+        const skip = shadowed(node.name) || (parent && (
+          (parent.type === 'MemberExpression' && key === 'property' && !parent.computed) ||
+          ((parent.type === 'Property' || parent.type === 'MethodDefinition' || parent.type === 'PropertyDefinition') && key === 'key' && !parent.computed) ||
+          parent.type === 'LabeledStatement' || parent.type === 'BreakStatement' || parent.type === 'ContinueStatement' ||
+          parent.type === 'MetaProperty'));
+        if (!skip) {
+          const isWrite = parent && ((parent.type === 'AssignmentExpression' && key === 'left') || parent.type === 'UpdateExpression');
+          edits.push({ s: node.start, e: node.end, t: isWrite ? node.name : '(0,' + live.get(node.name) + ')' });
         }
+      } else {
         for (const k in node) {
           if (k === 'start' || k === 'end' || k === 'loc') continue;
           const v = node[k];
           if (Array.isArray(v)) v.forEach((c) => visit(c, node, k));
           else if (v && typeof v.type === 'string') visit(v, node, k);
         }
-      };
-      ast.body.forEach((n) => visit(n, ast, 'body'));
-      // export getters that point at a live import
-      getters.forEach((g) => { if (live.has(g[1])) g[1] = live.get(g[1]); });
-    }
+      }
+      if (sc) chain.pop();
+    };
+    ast.body.forEach((n) => visit(n, ast, 'body'));
+    // export getters that point at a live import
+    getters.forEach((g) => { if (live.has(g[1])) g[1] = live.get(g[1]); });
   }
 
+  // Report errors that React-style error boundaries catch: pages that show
+  // "Something went wrong" otherwise hide the cause from every log
+  const BOUNDARY = { getDerivedStateFromError: 1, componentDidCatch: 1 };
+  const hookBoundary = (fn) => {
+    if (!fn || !/Function/.test(fn.type) || !fn.body || fn.body.type !== 'BlockStatement') return;
+    const p0 = fn.params[0];
+    if (!p0 || p0.type !== 'Identifier') return;
+    edits.push({ s: fn.body.start, e: fn.body.start + 1, t: '{try{window.__smCaught&&window.__smCaught(' + p0.name + ')}catch(_e){}' });
+  };
   for (const n of nodes(ast)) {
+    if ((n.type === 'MethodDefinition' || n.type === 'Property') && !n.computed && n.key && BOUNDARY[n.key.name || n.key.value] === 1) hookBoundary(n.value);
+    else if (n.type === 'AssignmentExpression' && n.left.type === 'MemberExpression' && !n.left.computed && n.left.property && BOUNDARY[n.left.property.name] === 1) hookBoundary(n.right);
     if (n.type === 'MetaProperty' && n.meta.name === 'import') {
-      edits.push({ s: n.start, e: n.end, t: '__m' });
+      edits.push({ s: n.start, e: n.end, t: '__smM' });
     } else if (n.type === 'ImportExpression') {
-      edits.push({ s: n.start, e: n.start + 6, t: '__d' });
+      edits.push({ s: n.start, e: n.start + 6, t: '__smD' });
       if (n.source.type === 'Literal' && typeof n.source.value === 'string' && isBare(n.source.value)) needsSelf = true;
     }
   }
   if (syntaxEdits(ast, src, edits)) needsSelf = true;
+  if (PAGE_LOADER.test(src)) needsSelf = true;
   if (deps.some(isBare)) needsSelf = true;
 
-  const exp = '__e({' + getters.map(([k, v]) => JSON.stringify(k) + ':()=>' + v).join(',') + '},[' + stars.join(',') + ']);';
+  const exp = '__smE({' + getters.map(([k, v]) => JSON.stringify(k) + ':()=>' + v).join(',') + '},[' + stars.join(',') + ']);';
   const body = apply(src, edits).replace(/^#!.*/, '');
-  const code = '__smdefine(' + JSON.stringify(url) + ',async function(__i,__e,__m,__d){"use strict";' +
-    header.join('') + exp + '\n' + body + '\n});void 0;';
+  const code = '__smdefine(' + JSON.stringify(url) + ',async function(__smI,__smE,__smM,__smD,__smG){"use strict";' +
+    header.join('') + exp + 'await __smG;\n' + body + '\n});void 0;';
   return { deps, needsSelf, code };
 }

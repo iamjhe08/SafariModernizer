@@ -9,6 +9,7 @@
 // and sets plain top/left/width values on it. It re-checks when the page
 // changes, scrolls or resizes.
 import { smlog } from './debug.js';
+import { flag } from './env.js';
 
 const rules = [];           // {sel, media, prop, value, imp, spec, order, owner}
 let order = 0;
@@ -42,7 +43,7 @@ function splitList(sel) {
 }
 
 export function addAnchorRules(list, owner) {
-  if (!list || !list.length || supported()) return;
+  if (!list || !list.length || supported() || !flag('anchor')) return;
   list.forEach((r) => {
     splitList(r[0]).forEach((sel) => {
       if (sel.indexOf('::') !== -1) return;   // pseudo-elements can't be positioned from script

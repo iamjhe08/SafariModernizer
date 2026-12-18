@@ -19,12 +19,15 @@ export const getLevel = () => level;
 let realUA = false;
 export const getRealUA = () => realUA;
 
+import { flag } from './env.js';
+const tracking = flag('freeze');
+
 const post = (msg) => { if (!bridge) return; try { bridge.postMessage(msg).catch(() => {}); } catch (e) {} };
 
 let open = 0;
 const where = top ? '' : ' [in frame ' + host + ']';
-export function stageStart(name) { open++; post({ op: 'stage', host, name: (String(name) + where).slice(0, 200), phase: 'start' }); }
-export function stageEnd(name) { open = Math.max(0, open - 1); post({ op: 'stage', host, name: (String(name) + where).slice(0, 200), phase: 'end' }); }
+export function stageStart(name) { open++; if (tracking) post({ op: 'stage', host, name: (String(name) + where).slice(0, 200), phase: 'start' }); }
+export function stageEnd(name) { open = Math.max(0, open - 1); if (tracking) post({ op: 'stage', host, name: (String(name) + where).slice(0, 200), phase: 'end' }); }
 
 // Run fn as a tracked stage; slow steps also go to the log
 export function timed(name, fn, log) {

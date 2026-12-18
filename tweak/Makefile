@@ -14,4 +14,7 @@ SafariModernizer_FILES = Tweak.x
 SafariModernizer_CFLAGS = -fobjc-arc
 SafariModernizer_FRAMEWORKS = Foundation UIKit WebKit
 
+SUBPROJECTS += prefs
+
 include $(THEOS_MAKE_PATH)/tweak.mk
+include $(THEOS_MAKE_PATH)/aggregate.mk

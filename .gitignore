@@ -3,7 +3,9 @@ node_modules/
 packages/
 *.deb
 web/polyfill.min.js
+web/polyfill16.min.js
 web/smfix.min.js
 tweak/polyfill.h
+tweak/polyfill16.h
 tweak/smfix.h
 .DS_Store

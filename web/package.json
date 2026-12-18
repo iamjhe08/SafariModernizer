@@ -1,6 +1,6 @@
 {
   "name": "safarimodernizer-web",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "description": "Page-side scripts of SafariModernizer: polyfills, CSS rewriter, module loader and fixes for Safari 15.",
   "license": "MIT",

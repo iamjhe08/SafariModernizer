@@ -8,6 +8,7 @@ import lightDark from '@csstools/postcss-light-dark-function';
 import hasPseudo from 'css-has-pseudo';
 import focusVisible from 'postcss-focus-visible';
 import { extraCssPlugin, EXTRA_NEEDS, PREFIX_NEEDS, fastPrefix } from './cssextra.js';
+import { getCaps } from './caps.js';
 
 // Make relative url(...) and @import paths absolute, since the rewritten
 // CSS lives in a <style> tag instead of its original file.
@@ -136,7 +137,27 @@ const splitBadSelectors = () => ({
   },
 });
 
-const NEEDS = /@layer|okl(?:ch|ab)\(|color-mix\(|@container|&|@media[^{;]*[<>]|anchor-name|position-anchor|position-area|inset-area|anchor(?:-size)?\(|::backdrop|::file-selector-button|::placeholder/i;
+// Features that need the full processor: only those this Safari lacks
+// (all of them on iOS 15.1; on iOS 17 mostly anchor positioning).
+let needsRe = null;
+function needsRegex() {
+  if (needsRe) return needsRe;
+  const c = getCaps();
+  const parts = [];
+  if (!c.layer) parts.push('@layer');
+  if (!c.oklab) parts.push('okl(?:ch|ab)\\(');
+  if (!c.colorMix) parts.push('color-mix\\(');
+  if (!c.container) parts.push('@container');
+  if (!c.nesting) parts.push('&');
+  if (!c.rangeMQ) parts.push('@media[^{;]*[<>]');
+  if (!c.anchor) parts.push('anchor-name|position-anchor|position-area|inset-area|anchor(?:-size)?\\(');
+  if (!c.backdrop) parts.push('::backdrop');
+  if (!c.fileSel) parts.push('::file-selector-button');
+  if (!c.placeholder) parts.push('::placeholder');
+  needsRe = parts.length ? new RegExp(parts.join('|'), 'i') : /(?!)/;
+  return needsRe;
+}
+const NEEDS = { test: (css) => needsRegex().test(css) };
 
 // Rules using CSS anchor positioning, for the page-side engine (anchor.js):
 // [selector, [media queries], property, value, important]
@@ -192,20 +213,22 @@ function safe(p) {
   return wrapVisitors(p, p && p.postcssPlugin || 'plugin');
 }
 
-const basePlugins = (base) => [
-  safe(nesting({ edition: '2024-02' })),
-  safe(mediaPlugin()),
-  safe(hasPseudo({ preserve: false })),
-  safe(focusVisible({ preserve: false, replaceWith: '.focus-visible', disablePolyfillReadyClass: true })),
-  safe(lightDark({ preserve: false })),
-  safe(extraCssPlugin()),
-  safe(colorNone()),
-  safe(oklab({ preserve: false })),
-  safe(colorMix({ preserve: true })),
-  safe(splitBadSelectors()),
-  safe(dropProperty()),
-  safe(absoluteUrls(base)),
-];
+const basePlugins = (base) => {
+  const c = getCaps();
+  const list = [];
+  if (!c.nesting) list.push(safe(nesting({ edition: '2024-02' })));
+  if (!c.rangeMQ || !c.container) list.push(safe(mediaPlugin({ media: !c.rangeMQ, container: !c.container })));
+  if (!c.has) list.push(safe(hasPseudo({ preserve: false })));
+  if (!c.focusVisible) list.push(safe(focusVisible({ preserve: false, replaceWith: '.focus-visible', disablePolyfillReadyClass: true })));
+  if (!c.lightDark) list.push(safe(lightDark({ preserve: false })));
+  list.push(safe(extraCssPlugin()));
+  if (!c.oklab) { list.push(safe(colorNone())); list.push(safe(oklab({ preserve: false }))); }
+  if (!c.colorMix) list.push(safe(colorMix({ preserve: true })));
+  list.push(safe(splitBadSelectors()));
+  if (!c.property) list.push(safe(dropProperty()));
+  list.push(safe(absoluteUrls(base)));
+  return list;
+};
 
 // Returns { order: [layer names in declared order], layers: {name: css}, rest: css }.
 // Layered CSS is returned separately so the page script can place it before
@@ -217,6 +240,12 @@ export function transformSplit(css, base) {
   }
   const root = postcss(basePlugins(base)).process(css, { from: undefined }).root;
   const anchors = ANCHOR_VAL.test(css) || /anchor-name|position-a/i.test(css) ? extractAnchors(root) : [];
+  // This Safari has cascade layers: keep them, it orders them itself
+  if (getCaps().layer) {
+    const out = { order: [], layers: {}, rest: root.toString() };
+    if (anchors.length) out.anchors = anchors;
+    return out;
+  }
   const order = [];
   const seen = (n) => { if (!order.includes(n)) order.push(n); };
   const buckets = {};

@@ -9,6 +9,7 @@
 // page's nonce are never run, so protection against injected code stays.
 import { smlog } from './debug.js';
 import { getLevel } from './safety.js';
+import { bigString } from './bigstrings.js';
 
 let pageNonce = '';
 let broken = null;          // null = not tested yet
@@ -56,6 +57,96 @@ async function pump() {
   while (queue.length) { const j = queue.shift(); try { await j(); } catch (e) {} }
   busy = false;
 }
+// A deferred script runs before the page's DOMContentLoaded (and window load)
+// in a real browser, so whatever it hooks onto them still gets called. Scripts
+// the tweak runs itself come later, after those events: listeners they add
+// would never fire. Record them while the script runs and call them after it.
+let dclFired = false, loadFired = false;
+const lateOn = [];
+function watchLate() {
+  // cheap: just note when the page became ready (the patch itself waits until
+  // the tweak first has to run a script natively)
+  try {
+    document.addEventListener('DOMContentLoaded', () => { dclFired = true; }, true);
+    window.addEventListener('load', () => { loadFired = true; }, true);
+    if (document.readyState === 'complete') { dclFired = loadFired = true; }
+    else if (document.readyState === 'interactive') dclFired = true;
+  } catch (e) {}
+}
+let wrapped = false;
+function wrapLate() {
+  if (wrapped) return;
+  wrapped = true;
+  try {
+    const wrap = (tg) => {
+      const orig = tg.addEventListener;
+      Object.defineProperty(tg, 'addEventListener', { configurable: true, writable: true, value: function (type, fn) {
+        try {
+          if (window.__smIn && fn && ((type === 'DOMContentLoaded' && dclFired) || (type === 'load' && this === window && loadFired))) lateOn.push({ t: this, type, fn });
+        } catch (e) {}
+        return orig.apply(this, arguments);
+      } });
+    };
+    wrap(document); wrap(window);
+  } catch (e) {}
+}
+function replayLate() {
+  if (!lateOn.length) return;
+  const list = lateOn.splice(0);
+  smlog('called ' + list.length + ' listener(s) added too late for ' + list.map((x) => x.type).filter((v, i, a) => a.indexOf(v) === i).join('/') + ' (script ran after the page was ready)');
+  setTimeout(() => {
+    list.forEach((x) => {
+      try {
+        const ev = new Event(x.type, { bubbles: x.type === 'DOMContentLoaded' });
+        if (typeof x.fn === 'function') x.fn.call(x.t, ev); else if (x.fn && typeof x.fn.handleEvent === 'function') x.fn.handleEvent(ev);
+      } catch (e) { setTimeout(() => { throw e; }); }
+    });
+  }, 0);
+}
+
+// Some pages insert a script as inline text and use what it defines on the very
+// next line (Google's BotGuard). A browser runs it at once; the tweak can only
+// run it a moment later. So when the page's own data names that script's
+// address, fetch and run it ahead of the page, and skip the later copy.
+const preRan = new Set();
+const preSeen = new Set();
+const keyOf = (c) => c.length + ':' + c.slice(0, 120) + c.slice(-120);
+function scanAhead(text) {
+  try {
+    // Google carries its BotGuard script as a long text string in the page's
+    // data; the page builds an inline script from it and uses it at once
+    if (bridge && text.length > 30000 && text.indexOf('botguard') >= 0) {
+      const vm = bigString(text, 20000, '.botguard');
+      if (vm && !preSeen.has(keyOf(vm))) {
+        preSeen.add(keyOf(vm));
+        queue.unshift(async () => {
+          await evalCode(vm, document.createElement('script'), location.href.split('#')[0] + '#botguard');
+          preRan.add(keyOf(vm));   // only now: later copies are skipped
+          smlog('ran ahead of the page: the BotGuard script from the page data (' + vm.length + ' chars)');
+        });
+        pump();
+      }
+    }
+    if (!bridge || text.length < 50 || text.indexOf('google.com') < 0) return;
+    const flat = text.replace(/\\\//g, '/').replace(/\\u002[fF]/g, '/').replace(/\\x2[fF]/g, '/');
+    const re = /(?:https?:)?\/\/www\.google\.com\/js\/(?:bg|th)\/[\w-]+\.js/g;
+    let m;
+    while ((m = re.exec(flat)) && preSeen.size < 3) {
+      const u = m[0].indexOf('//') === 0 ? location.protocol + m[0] : m[0];
+      if (preSeen.has(u)) continue;
+      preSeen.add(u);
+      queue.unshift(async () => {
+        const code = await download(u);
+        if (code == null) { smlog('could not fetch ' + u.replace(/^https?:\/\//, '').slice(0, 70)); return; }
+        await evalCode(code, document.createElement('script'), u);
+        preRan.add(keyOf(code));
+        smlog('ran ahead of the page: ' + u.replace(/^https?:\/\//, '').slice(0, 60) + ' (' + code.length + ' chars)');
+      });
+      pump();
+    }
+  } catch (e) {}
+}
+
 function evalCode(code, s, name) {
   if (evalOK) {
     let cs = false;
@@ -66,7 +157,56 @@ function evalCode(code, s, name) {
     return Promise.resolve();
   }
   if (!bridge) return Promise.resolve();
-  try { return bridge.postMessage({ op: 'eval', code: code + '\n;void 0;' }).catch(() => {}); } catch (e) { return Promise.resolve(); }
+  // Through the native side the page would see no current script: scripts
+  // that read document.currentScript (Google's sign-in does) then fail. Set it
+  // for the duration of the run, and name the code so errors point at it.
+  try {
+    if (!s.src && preRan.has(keyOf(code))) { smlog('skipped a copy of a script already run ahead of the page (' + code.length + ' chars)'); return Promise.resolve(); }
+    if (!s.src) scanAhead(code);
+    wrapLate();
+    if (!window.__smDiag) try {
+      Object.defineProperty(window, '__smDiag', { configurable: true, value: (ca, d) => {
+        try {
+          let keys = [], what = '';
+          try { keys = Object.keys(ca); } catch (e) {}
+          try { what = typeof ca[d]; } catch (e) { what = 'unreadable'; }
+          let bg = '';
+          try { bg = typeof window.botguard + (window.botguard ? '/bg:' + typeof window.botguard.bg : ''); } catch (e) {}
+          smlog('Ye: looked up [' + String(d).slice(0, 60) + '] (' + what + '); table is ' + (ca === window ? 'window' : 'another object') + ' with ' + keys.length + ' entries; window.botguard: ' + bg);
+        } catch (e) {}
+      } });
+    } catch (e) {}
+    window.__smCS = s;
+    const pre = "window.__smIn=1;(function(){try{Object.defineProperty(document,'currentScript',{configurable:true,get:function(){return window.__smCS||null}})}catch(e){}})();\n";
+    const done = () => { try { delete document.currentScript; } catch (e) {} window.__smCS = null; window.__smIn = 0; replayLate(); };
+    // an inline script whose text is still arriving: wait for the rest (a cut
+    // may fall on a statement boundary and run without any error)
+    if (!s.src && !isComplete(s)) {
+      return new Promise((res) => {
+        let n = 0;
+        const t = setInterval(() => {
+          if (isComplete(s) || ++n > 100) { clearInterval(t); res(evalCode(s.text || code, s, name)); }
+        }, 30);
+      });
+    }
+    if (!s.src && s.text) code = s.text;
+    // Diagnostic only: when Google's module lookup fails ("Ye"), record what it
+    // looked for and what its table held, so the log can say which file was missing
+    const diag = (c) => c.indexOf('Error("Ye")') < 0 ? c : c.replace(/if\(!(_\.\w+)\[(\w+)\]\)throw (this\.\w+\.\w+)\(25\),(\s*)Error\("Ye"\)/, (m, ca, d, aa, ws) =>
+      'if(!' + ca + '[' + d + '])throw ' + aa + '(25),' + ws + '(window.__smDiag&&window.__smDiag(' + ca + ',' + d + ')),Error("Ye")');
+    const run = (c0) => {
+      const c = diag(c0);
+      // kept so the page log can show the code at a line named in an error stack
+      try { const l = window.__smEvals || (window.__smEvals = []); if (l.length < 40) l.push({ name, code: pre + c }); } catch (e) {}
+      return bridge.postMessage({ op: 'eval', code: pre + c + '\n;void 0;window.__smIn=0;\n//# sourceURL=' + name });
+    };
+    const fail = (err, c, again) => {
+      smlog('native run failed: ' + String(err && err.message || err).slice(0, 160) + ' [' + name.replace(/^https?:\/\//, '').slice(0, 50) + ', ' + c.length + ' chars, ends: ' + JSON.stringify(c.slice(-40)) + ']');
+      // an inline script whose text was still arriving when it was read
+      if (again && !s.src && s.text && s.text !== c) return run(s.text).catch((e2) => fail(e2, s.text, false));
+    };
+    return run(code).catch((e) => fail(e, code, true)).then(done, done);
+  } catch (e) { return Promise.resolve(); }
 }
 
 // Script files the site allowed with its nonce but Safari's nonce bug
@@ -94,6 +234,7 @@ async function runFile(s) {
   const code = await download(s.src);
   if (code == null) { smlog('could not download refused script ' + s.src.replace(/^https?:\/\//, '').slice(0, 90)); return false; }
   await evalCode(code, s, s.src);
+  if (extLogged < 14) { const mm = /\/m=([^/?]+)/.exec(s.src); smlog('ran file #' + (extLogged + 1) + ': ' + (mm ? 'm=' + mm[1].slice(0, 120) : '...' + s.src.replace(/^https?:\/\//, '').slice(-50)) + ' (' + code.length + ' chars)'); }
   if (!extLogged++) smlog('ran script files Safari refused despite the site\'s nonce (' + s.src.replace(/^https?:\/\//, '').slice(0, 60) + ')');
   return true;
 }
@@ -186,7 +327,11 @@ export function nonceCandidate(s) {
 // arriving (big inline scripts come in pieces). It is complete once the
 // parser has moved past it (something follows it) or the page is parsed.
 const pending = [];
-const closed = (s) => !!s.nextSibling || document.readyState !== 'loading' || !s.isConnected;
+// The parser has finished a script once something follows it, or the page is
+// parsed. Nodes added elsewhere (by the page or this tweak) say nothing about it.
+const isComplete = (s) => !!s.nextSibling || document.readyState !== 'loading' || !s.isConnected ||
+  (s.parentNode === document.head && !!document.body);
+const closed = (s) => isComplete(s);
 function flush(all) {
   while (pending.length && (all || closed(pending[0]))) {
     const s = pending.shift();
@@ -196,6 +341,7 @@ function flush(all) {
 }
 
 export function startNonceFix() {
+  watchLate();
   // Scripts from the page's HTML: the parser has already tried (and Safari
   // refused) them by the time this sees them, so run them, in order, once
   // their text is complete.
@@ -205,10 +351,10 @@ export function startNonceFix() {
       for (let j = 0; j < added.length; j++) {
         const n = added[j];
         if (muts[i].target && muts[i].target.localName === 'script') continue;   // more text for a script
-        flush(true);    // the parser moved on: earlier scripts are complete
+        flush(false);    // the parser moved on: earlier scripts are complete
         if (n.nodeType === 1 && n.localName === 'script' && !n.__smSeen && !n.__smQueued) {
           n.__smQueued = 1;
-          if (n.getAttribute('src')) { flush(true); gateParserFile(n); }
+          if (n.getAttribute('src')) { flush(false); gateParserFile(n); }
           else pending.push(n);
         }
       }

@@ -1,8 +1,8 @@
 # SafariModernizer
 
-A jailbreak tweak that makes today's websites work, and look modern, in Safari on **iOS 15**, and in some other browser apps (iCab, Firefox, Chrome, Brave, Edge, DuckDuckGo).
+A jailbreak tweak that makes today's websites work, and look modern, in Safari on **iOS 15, 16 and 17**, and in some other browser apps (iCab, Firefox, Chrome, Brave, Edge, DuckDuckGo).
 
-Many sites now use web features that only exist in newer Safari versions. On iOS 15 they load half-broken: blank pages, dead buttons, missing menus, wrong colors, or no styling at all. SafariModernizer fills in what's missing, right inside Safari, so those sites work again.
+Many sites now use web features that only exist in newer Safari versions. On older iOS versions they load half-broken: blank pages, dead buttons, missing menus, wrong colors, or no styling at all. SafariModernizer fills in only what your Safari is missing, right inside Safari, so those sites work again. On iOS 17 that is a short list (anchor-positioned menus, `light-dark()` and a few others); on iOS 15 it is a lot more.
 
 **Free and open source** under the [MIT License](LICENSE).
 
@@ -19,7 +19,8 @@ Tested on: Google, Gemini, YouTube, ChatGPT, GitHub and Reddit.
 
 ## Requirements
 
-- iOS 15.0 to 15.8, jailbroken (it will not install on iOS 16 or newer: it crashed Safari there, see the Known limits)
+- iOS 15.0 to 17.x, jailbroken
+- Needs PreferenceLoader (installed automatically by your package manager)
 - Works on all 64-bit iPhones and iPads (arm64 and arm64e)
 
 ## Install
@@ -36,7 +37,18 @@ Open the file with your package manager (Sileo, Zebra or Filza), install it, the
 
 ## Using it
 
-It works automatically; there's nothing to set up.
+It works automatically after install. To change anything, open **Settings > SafariModernizer**:
+
+- **Enabled:** one switch for everything.
+- **Apply to:** *All sites* (default) or *Only my sites*. In "Only my sites" mode the tweak works only on the sites you add under **My sites** (tap **+**, type `reddit.com`). An entry also covers its subdomains, so `reddit.com` includes `old.reddit.com`. Every other site gets Safari's own browser ID and none of the fixes.
+- **Default mode:** the mode used for sites you haven't set yourself (Full, Light, Lighter or Basic).
+- **Browser ID:** Modern (Safari 18.6), Safari 26, the device's real ID, or your own custom string; phone or desktop type.
+- **Browsers and apps:** switch the tweak off in single browsers.
+- **Fixes:** turn each group of fixes on or off (JavaScript features, CSS rewriting, advanced CSS helpers, anchor menus, module loader, unreadable-script fixes).
+- **Safety:** freeze protection and crash protection, plus **Turn back on in all apps**.
+- **Maintenance:** reset all per-site settings, clear saved rewrites.
+
+Changes apply to the next page you open. If the tweak does not pick up a change, close and reopen the browser.
 
 To see what it's doing on a page, or change settings for that site:
 
@@ -52,7 +64,7 @@ The **Copy** button copies the log, which is handy for bug reports.
 
 ## Known limits
 
-- iOS 16 and newer are not supported yet. Version 1.0.0 crashed Safari on iOS 16, so from 1.0.1 the package only installs on iOS 15. If you are on iOS 16 and have 1.0.0 installed, remove it in your package manager.
+- iOS 18 and newer are not supported yet. Version 1.0.0 crashed Safari on iOS 16; 2.0.0 adds a crash guard (the tweak stays out of an app that crashes twice right after launch) and has not yet been tested on a real device on every iOS version, so report anything that misbehaves on iOS 16 and 17.
 - Some sign-in pages (for example "Continue with Google" on other sites) use anti-bot checks that don't pass on iOS 15. The tweak does not try to get around them. Use another sign-in method on those sites.
 - Very heavy web apps can load slower than on a newer iPhone.
 
@@ -83,11 +95,16 @@ export THEOS=~/theos
 
 The packages land in `tweak/packages/`.
 
+On Windows, install Theos inside WSL and double-click `build-windows.bat` (edit the distro name and Theos path at the top if yours differ).
+
+The icon is drawn by `art/make_icon.py` (needs `pip install cairocffi pillow`); it also writes the Settings icons into `tweak/prefs/Resources`.
+
 ### Project layout
 
 | Folder | What's in it |
 |---|---|
 | `tweak/` | The tweak itself (`Tweak.x`): adds the page scripts to Safari, fetches and caches files, runs the freeze watchdog and stores per-site settings |
+| `tweak/prefs/` | The Settings pane (PreferenceLoader bundle): `Root.plist` for the options, `SMRootListController.m` for the pages and the My sites list |
 | `web/` | The page scripts: polyfills (`build.mjs`, `extras.js`, `shims.js`, `entries/`) and the fixes (`main.js` and the modules it loads) |
 | `tests/` | Automated tests that run the page scripts in a simulated browser (`npm test` in `web/`) |
 

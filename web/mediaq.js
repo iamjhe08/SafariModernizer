@@ -146,13 +146,16 @@ export function containerToMedia(params) {
   return conv;
 }
 
-export const mediaPlugin = () => ({
+// opts.media / opts.container: convert that kind of rule (default both)
+export const mediaPlugin = (opts) => ({
   postcssPlugin: 'sm-media-ranges',
   AtRule: {
     media(rule) {
+      if (opts && opts.media === false) return;
       if (RANGE_TEST.test(rule.params)) rule.params = convertQuery(rule.params);
     },
     container(rule) {
+      if (opts && opts.container === false) return;
       const m = containerToMedia(rule.params);
       if (m) { rule.name = 'media'; rule.params = m; }
     },

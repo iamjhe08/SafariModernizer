@@ -348,13 +348,17 @@ export function startColorMix() {
   };
 
   let applied = 0;
-  function apply() {
+  // full: redo every rule (theme or page change). Otherwise only rules from
+  // stylesheets added since the last run: the rest already hold their values.
+  function apply(full) {
     if (!entries.length) return;
+    const work = full ? entries : entries.filter((e) => !e.done);
+    if (!work.length) return;
     rootCS = getComputedStyle(document.documentElement);
     bodyCS = document.body ? getComputedStyle(document.body) : null;
     defined = new Map();
     const names = new Set();
-    entries.forEach((e) => { const m = e.raw.match(/var\(\s*--[\w-]+/g); if (m) m.forEach((x) => names.add(x.replace(/^var\(\s*/, ''))); });
+    work.forEach((e) => { const m = e.raw.match(/var\(\s*--[\w-]+/g); if (m) m.forEach((x) => names.add(x.replace(/^var\(\s*/, ''))); });
     // Read every value before changing any rule: each read after a change
     // makes the browser restyle the whole page (474 times on ChatGPT = frozen)
     snap = new Map();
@@ -374,9 +378,10 @@ export function startColorMix() {
     }
     probeAll(Array.from(names));
     // custom properties first, so normal properties see resolved values
-    const order = entries.slice().sort((a, b) => (b.prop.indexOf('--') === 0) - (a.prop.indexOf('--') === 0));
+    const order = work.slice().sort((a, b) => (b.prop.indexOf('--') === 0) - (a.prop.indexOf('--') === 0));
     let n = 0;
     order.forEach((e) => {
+      e.done = true;
       const v = resolveValue(e.raw, lookupFor(e));
       if (v == null || v === e.last) return;
       try { e.rule.style.setProperty(e.prop, v, e.prio); e.last = v; n++; } catch (x) {}
@@ -385,13 +390,17 @@ export function startColorMix() {
     if (n && !applied++) smlog('color-mix: resolved ' + n + ' colors');
   }
 
-  let timer = 0;
-  const later = (ms) => { clearTimeout(timer); timer = setTimeout(() => { timed('color-mix resolve', () => { scanSheets(); apply(); }, smlog); }, ms); };
+  let timer = 0, wantFull = false;
+  const later = (ms, partial) => {
+    if (!partial) wantFull = true;
+    clearTimeout(timer);
+    timer = setTimeout(() => { const f = wantFull; wantFull = false; timed('color-mix resolve', () => { scanSheets(); apply(f); }, smlog); }, ms);
+  };
 
   // new rewritten stylesheets
   new MutationObserver((muts) => {
     for (const m of muts) for (const n of m.addedNodes) {
-      if (n.nodeType === 1 && n.localName === 'style' && n.hasAttribute('data-smcss')) { later(50); return; }
+      if (n.nodeType === 1 && n.localName === 'style' && n.hasAttribute('data-smcss')) { later(250, true); return; }
     }
   }).observe(document.documentElement, { childList: true, subtree: true });
 
@@ -401,8 +410,8 @@ export function startColorMix() {
     themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-mode'] });
     if (document.body) themeObs.observe(document.body, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
   };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { watchTheme(); later(0); });
-  else { watchTheme(); later(0); }
-  window.addEventListener('load', () => later(0));
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { watchTheme(); later(0, true); });
+  else { watchTheme(); later(0, true); }
+  window.addEventListener('load', () => later(0, true));
   try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => later(0)); } catch (e) {}
 }

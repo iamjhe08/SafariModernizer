@@ -282,3 +282,83 @@
     };
   }
 })();
+
+// ---------- ResizeObserverEntry box sizes (Safari 15.4) ----------
+// Sites read entry.borderBoxSize[0].inlineSize; Safari 15.1 only has contentRect.
+(function () {
+  var E = window.ResizeObserverEntry;
+  if (!E || 'borderBoxSize' in E.prototype) return;
+  var box = function (w, h) { return [{ inlineSize: w, blockSize: h }]; };
+  var def = function (name, get) {
+    try { Object.defineProperty(E.prototype, name, { get: get, configurable: true, enumerable: true }); } catch (e) {}
+  };
+  def('contentBoxSize', function () { var r = this.contentRect; return box(r.width, r.height); });
+  def('borderBoxSize', function () {
+    var t = this.target, r = this.contentRect;
+    var w = t && t.offsetWidth, h = t && t.offsetHeight;
+    // SVG and inline elements have no offset size: fall back to the content box
+    return box(w || r.width, h || r.height);
+  });
+  def('devicePixelContentBoxSize', function () {
+    var r = this.contentRect, d = window.devicePixelRatio || 1;
+    return box(Math.round(r.width * d), Math.round(r.height * d));
+  });
+})();
+
+// claude.ai loads its chunks through window.$lk$.import. Safari 15.1 can't parse
+// some of them, and the page gives up (banner) within moments, before the module
+// loader is up. So hook the helper right when the page creates it, and let a
+// failed chunk wait for the loader to take over.
+(function () {
+  try {
+    var cur = window.$lk$, done = new WeakSet();
+    var ready = new Promise(function (res) { window.__smChunkReadyResolve = res; });
+    var bad = /SyntaxError|Unexpected|regular expression|Importing a module script failed/i;
+    var wrap = function (f) {
+      if (typeof f !== 'function' || f.__smw) return f;
+      var L = window.__smChunkLog || (window.__smChunkLog = []);
+      var nm = function (sp) { return String(sp).split('/').pop().slice(0, 40); };
+      var add = function (m) { if (L.length < 70) L.push(Math.round(performance.now()) + 'ms ' + m); };
+      var w = function (spec) {
+        var p;
+        add('call ' + nm(spec));
+        try { p = f.apply(this, arguments); } catch (e) { p = Promise.reject(e); }
+        Promise.resolve(p).then(function () { add('ok   ' + nm(spec)); }, function (er) { add('REJ  ' + nm(spec) + ' ' + String(er && er.name) + ': ' + String(er && er.message).slice(0, 70)); });
+        return Promise.resolve(p).catch(function (err) {
+          if (typeof spec !== 'string' || !bad.test(String(err && err.name) + ' ' + String(err && err.message))) throw err;
+          return Promise.race([ready, new Promise(function (r) { setTimeout(r, 20000, null); })]).then(function (fb) {
+            if (typeof fb === 'function') return fb(spec, err);
+            throw err;
+          });
+        });
+      };
+      w.__smw = 1;
+      return w;
+    };
+    var hook = function (o) {
+      if (!o || typeof o !== 'object' || done.has(o)) return;
+      done.add(o);
+      var fn = wrap(o.import);
+      try { Object.defineProperty(o, 'import', { configurable: true, enumerable: true, get: function () { return fn; }, set: function (v) { fn = wrap(v); } }); } catch (e) {}
+    };
+    Object.defineProperty(window, '$lk$', { configurable: true, enumerable: true, get: function () { return cur; }, set: function (v) { cur = v; try { hook(v); } catch (e) {} } });
+    if (cur !== undefined) hook(cur);
+  } catch (e) {}
+})();
+
+// reportError() only arrived in Safari 15.4. Pages that think they are on a newer
+// Safari call it without checking, which throws inside their own error handling.
+(function () {
+  try {
+    if (typeof window.reportError === 'function') return;
+    window.reportError = function (err) {
+      var ev;
+      try {
+        ev = new ErrorEvent('error', { error: err, message: (err && err.message) || String(err), cancelable: true });
+      } catch (e) { ev = null; }
+      var handled = false;
+      try { handled = ev ? !window.dispatchEvent(ev) : false; } catch (e) {}
+      if (!handled) { try { console.error(err); } catch (e) {} }
+    };
+  } catch (e) {}
+})();
