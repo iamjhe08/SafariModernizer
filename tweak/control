@@ -1,10 +1,10 @@
 Package: com.t4mag0.safarimodernizer
-Name: SafariModernizer
+Name: Safari Modernizer
 Version: 2.0.0
 Architecture: iphoneos-arm
 Description: Makes newer websites work and look modern in Safari on iOS 15, 16 and 17. Adds modern JavaScript and web features, rewrites modern CSS, runs sites that need import maps, and identifies as a current Safari so sites send their modern pages. Configure it in Settings > SafariModernizer: pick which sites and apps it covers, the browser ID, and which fixes run.
 Maintainer: T4MAG0
 Author: T4MAG0
 Section: Tweaks
-Icon: https://i.postimg.cc/zGXycBbF/icon-1024.png
+Icon: https://iamjhe08.github.io/repo/icons/com.t4mag0.safarimodernizer-512.png
 Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0), firmware (<< 18.0)
