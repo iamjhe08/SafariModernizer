@@ -1,4 +1,4 @@
-SafariModernizer includes code from the following open-source packages.
+Safari Modernizer includes code from the following open-source packages.
 
 ========================================================================
 @csstools/color-helpers 6.1.2 (MIT-0)

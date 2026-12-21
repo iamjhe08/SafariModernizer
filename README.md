@@ -1,8 +1,8 @@
-# SafariModernizer
+# Safari Modernizer
 
 A jailbreak tweak that makes today's websites work, and look modern, in Safari on **iOS 15, 16 and 17**, and in some other browser apps (iCab, Firefox, Chrome, Brave, Edge, DuckDuckGo).
 
-Many sites now use web features that only exist in newer Safari versions. On older iOS versions they load half-broken: blank pages, dead buttons, missing menus, wrong colors, or no styling at all. SafariModernizer fills in only what your Safari is missing, right inside Safari, so those sites work again. On iOS 17 that is a short list (anchor-positioned menus, `light-dark()` and a few others); on iOS 15 it is a lot more.
+Many sites now use web features that only exist in newer Safari versions. On older iOS versions they load half-broken: blank pages, dead buttons, missing menus, wrong colors, or no styling at all. Safari Modernizer fills in only what your Safari is missing, right inside Safari, so those sites work again. On iOS 17 that is a short list (anchor-positioned menus, `light-dark()` and a few others); on iOS 15 it is a lot more.
 
 **Free and open source** under the [MIT License](LICENSE).
 
@@ -37,7 +37,7 @@ Open the file with your package manager (Sileo, Zebra or Filza), install it, the
 
 ## Using it
 
-It works automatically after install. To change anything, open **Settings > SafariModernizer**:
+It works automatically after install. To change anything, open **Settings > Safari Modernizer**:
 
 - **Enabled:** one switch for everything.
 - **Apply to:** *All sites* (default) or *Only my sites*. In "Only my sites" mode the tweak works only on the sites you add under **My sites** (tap **+**, type `reddit.com`). An entry also covers its subdomains, so `reddit.com` includes `old.reddit.com`. Every other site gets Safari's own browser ID and none of the fixes.
@@ -112,6 +112,6 @@ The icon is drawn by `art/make_icon.py` (needs `pip install cairocffi pillow`); 
 
 Made by **T4MAG0**.
 
-Inspired by [Polyfills](https://github.com/PoomSmart/Polyfills) by [PoomSmart](https://github.com/PoomSmart), which showed how much older Safari can do with the right fixes. Thanks to PoomSmart for the inspiration, and for bringing parts of SafariModernizer into Polyfills.
+Inspired by [Polyfills](https://github.com/PoomSmart/Polyfills) by [PoomSmart](https://github.com/PoomSmart), which showed how much older Safari can do with the right fixes. Thanks to PoomSmart for the inspiration, and for bringing parts of Safari Modernizer into Polyfills.
 
 Built on many open-source projects. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); their full license texts are in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) and are installed with the tweak.

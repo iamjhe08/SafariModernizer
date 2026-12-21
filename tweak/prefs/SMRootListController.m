@@ -162,7 +162,7 @@ static NSString *SMCleanHost(NSString *input) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"SafariModernizer";
+    self.title = @"Safari Modernizer";
     SMMirrorAll();
     SMPost();
     _banner = [[SMBannerView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 276)];

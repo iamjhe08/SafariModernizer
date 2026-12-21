@@ -776,7 +776,7 @@ static void SMReport(WKWebView *wv) {
         NSString *msg = [NSString stringWithFormat:@"%@\n\nSite: %@\nTweak enabled for this app: %@\nSettings source: %@\nApp: %@",
                          why, host, SMActive() ? @"yes" : @"no", gPrefsSrc ?: @"?", gBid ?: @"?"];
         SMNotify(msg, UINotificationFeedbackTypeWarning);
-        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"SafariModernizer" message:msg preferredStyle:UIAlertControllerStyleAlert];
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Safari Modernizer" message:msg preferredStyle:UIAlertControllerStyleAlert];
         [a addAction:[UIAlertAction actionWithTitle:@"Copy" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { UIPasteboard.generalPasteboard.string = msg; }]];
         [a addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel handler:nil]];
         UIViewController *top = SMTopVC(wv);
@@ -820,7 +820,7 @@ static WKWebView *SMFrontWebView(void) {
         if (w) { SMReport(w); }
         else {
             SMNotify([NSString stringWithFormat:@"SafariModernizer: shake received, no page found. App: %@, enabled: %@", gBid ?: @"?", SMActive() ? @"yes" : @"no"], UINotificationFeedbackTypeError);
-            UIAlertController *a = [UIAlertController alertControllerWithTitle:@"SafariModernizer" message:[NSString stringWithFormat:@"Shake received, but no page was found that the tweak controls.\nApp: %@\nTweak enabled for this app: %@", gBid ?: @"?", SMActive() ? @"yes" : @"no"] preferredStyle:UIAlertControllerStyleAlert];
+            UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Safari Modernizer" message:[NSString stringWithFormat:@"Shake received, but no page was found that the tweak controls.\nApp: %@\nTweak enabled for this app: %@", gBid ?: @"?", SMActive() ? @"yes" : @"no"] preferredStyle:UIAlertControllerStyleAlert];
             [a addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel handler:nil]];
             UIViewController *top = SMTopVC(self);
             if (top) [top presentViewController:a animated:YES completion:nil];

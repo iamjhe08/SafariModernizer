@@ -89,7 +89,7 @@ UIColor *SMSubColor(void)     { return SMDyn(RGB(154, 154, 166), RGB(91, 93, 107
     kicker.attributedText = [[NSAttributedString alloc] initWithString:@"WEB MODERNIZER TWEAK" attributes:@{ NSKernAttributeName: @2.4, NSFontAttributeName: kicker.font, NSForegroundColorAttributeName: RGB(154, 154, 166) }];
 
     UILabel *name = [self label:@"" size:31 weight:UIFontWeightHeavy color:RGB(244, 244, 248) tag:14];
-    NSMutableAttributedString *as = [[NSMutableAttributedString alloc] initWithString:@"SafariModernizer" attributes:@{ NSFontAttributeName: name.font, NSForegroundColorAttributeName: RGB(244, 244, 248), NSKernAttributeName: @(-0.6) }];
+    NSMutableAttributedString *as = [[NSMutableAttributedString alloc] initWithString:@"Safari Modernizer" attributes:@{ NSFontAttributeName: name.font, NSForegroundColorAttributeName: RGB(244, 244, 248), NSKernAttributeName: @(-0.6) }];
     [as appendAttributedString:[[NSAttributedString alloc] initWithString:@"." attributes:@{ NSFontAttributeName: name.font, NSForegroundColorAttributeName: SMAccentBright() }]];
     name.attributedText = as;
     name.adjustsFontSizeToFitWidth = YES; name.minimumScaleFactor = 0.7;

@@ -69,7 +69,7 @@ function show() {
     'background:#111;color:#eee;font:12px/1.4 -apple-system,monospace;padding:10px 10px 10px 12px;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.5);-webkit-user-select:text;user-select:text';
   const head = document.createElement('div');
   head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-weight:600';
-  head.textContent = 'SafariModernizer log';
+  head.textContent = 'Safari Modernizer log';
   const x = document.createElement('button');
   x.textContent = 'Close';
   x.style.cssText = 'font:inherit;background:#333;color:#eee;border:0;border-radius:6px;padding:4px 10px';
@@ -122,7 +122,7 @@ function show() {
   panel.appendChild(ids);
   const hint = document.createElement('div');
   hint.style.cssText = 'margin:0 0 8px;color:#9aa';
-  hint.textContent = 'All sites and apps: Settings \u2192 SafariModernizer';
+  hint.textContent = 'All sites and apps: Settings \u2192 Safari Modernizer';
   panel.appendChild(hint);
 
   const fz = document.createElement('div');
@@ -198,7 +198,7 @@ function causeOf(err) {
 let unhandledUndefined = 0;
 export function startDebug() {
   if (window.top !== window) return;
-  smlog('SafariModernizer ' + version + (iosVersion ? ' (iOS ' + iosVersion + ')' : '') + ' on ' + location.host);
+  smlog('Safari Modernizer ' + version + (iosVersion ? ' (iOS ' + iosVersion + ')' : '') + ' on ' + location.host);
   try { if (window.__smEnv && window.__smEnv.dbg) smlog('settings read: ' + JSON.stringify(window.__smEnv.dbg)); } catch (e) {}
   window.addEventListener('error', (e) => {
     if (e.target && e.target !== window && e.target.tagName) {

@@ -15,7 +15,7 @@ A full rework: a new modern Settings pane, support for iOS 15, 16 and 17, and bi
 
 * New Settings look: dark banner header, card-style sections and a single mint accent (light and dark mode).
 * iOS 17 and iOS 16 support. The page scripts now check what your Safari already supports and only fix what is missing, so pages keep their own modern styles. iOS 16 and 17 use a smaller polyfill bundle, and the Safari 15 security-policy workarounds (nonces, strict-dynamic) only run on iOS 15.
-* New Settings pane (Settings > SafariModernizer): enable switch, default mode, browser ID choices (Modern, Safari 26, real, custom; phone or desktop), per-browser switches, per-fix switches, log options, freeze and crash protection, reset and clear-cache buttons.
+* New Settings pane (Settings > Safari Modernizer): enable switch, default mode, browser ID choices (Modern, Safari 26, real, custom; phone or desktop), per-browser switches, per-fix switches, log options, freeze and crash protection, reset and clear-cache buttons.
 * New **My sites** list with an "Only my sites" mode: modernize just the sites you add; everything else gets Safari's own ID and no fixes. Subdomains are included automatically.
 * Crash protection: if an app crashes right after launch twice in a row, the tweak stays out of it until turned back on in Settings.
 * New app icon and Settings icon.
