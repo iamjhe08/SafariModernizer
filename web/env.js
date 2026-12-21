@@ -17,4 +17,4 @@ export const iosVersion = +E.ios || 0;
 // and strict-dynamic are needed. Safari 16 and newer handle those natively.
 export const legacy = !iosVersion || iosVersion < 16;
 
-export const version = E.v || '2.0.0';
+export const version = E.v || '2.0.1';

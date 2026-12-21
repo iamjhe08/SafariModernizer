@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.1
+
+This update resolves a page-layout regression on GitHub introduced in 2.0.0 and extends support to the built-in browsers of popular apps.
+
+* Added support for in-app browsers in X, Facebook, Messenger, Instagram, Reddit, Discord, Telegram and Gmail. Each app can be enabled or disabled individually under Settings > Browsers and apps.
+* Fixed a layout regression on GitHub where pages rendered too wide and incorrectly scaled on iOS 15. The tweak misreported support for newer width-based media queries and therefore skipped the required CSS conversion.
+* Improved script loading on sites that serve modules as multiple linked files. Scripts that fail to load natively are now executed sequentially, in document order, which prevents errors caused by partially initialized dependencies.
+* Renamed the package to "Safari Modernizer" and updated its icon in package managers.
+
 ## 2.0.0
 
 A full rework: a new modern Settings pane, support for iOS 15, 16 and 17, and big fixes for claude.ai and x.com.

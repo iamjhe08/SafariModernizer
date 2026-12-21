@@ -311,6 +311,126 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Apps with a built-in browser</string>
+			<key>footerText</key>
+			<string>Web pages opened inside these apps get the fixes too. Respring or reopen the app after changing this.</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.t4mag0.safarimodernizer/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.t4mag0.safarimodernizer</string>
+			<key>key</key>
+			<string>app.com.atebits.Tweetie2</string>
+			<key>label</key>
+			<string>X</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.t4mag0.safarimodernizer/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.t4mag0.safarimodernizer</string>
+			<key>key</key>
+			<string>app.com.facebook.Facebook</string>
+			<key>label</key>
+			<string>Facebook</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.t4mag0.safarimodernizer/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.t4mag0.safarimodernizer</string>
+			<key>key</key>
+			<string>app.com.facebook.Messenger</string>
+			<key>label</key>
+			<string>Messenger</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.t4mag0.safarimodernizer/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.t4mag0.safarimodernizer</string>
+			<key>key</key>
+			<string>app.com.burbn.instagram</string>
+			<key>label</key>
+			<string>Instagram</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.t4mag0.safarimodernizer/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.t4mag0.safarimodernizer</string>
+			<key>key</key>
+			<string>app.com.reddit.Reddit</string>
+			<key>label</key>
+			<string>Reddit</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.t4mag0.safarimodernizer/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.t4mag0.safarimodernizer</string>
+			<key>key</key>
+			<string>app.com.hammerandchisel.discord</string>
+			<key>label</key>
+			<string>Discord</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.t4mag0.safarimodernizer/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.t4mag0.safarimodernizer</string>
+			<key>key</key>
+			<string>app.ph.telegra.Telegraph</string>
+			<key>label</key>
+			<string>Telegram</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.t4mag0.safarimodernizer/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.t4mag0.safarimodernizer</string>
+			<key>key</key>
+			<string>app.com.google.Gmail</string>
+			<key>label</key>
+			<string>Gmail</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
 			<key>footerText</key>
 			<string>Each switch turns one group of fixes on or off. On iOS 16 and 17 only what your Safari is missing gets fixed.</string>
 			<key>label</key>
@@ -512,7 +632,7 @@
 			<key>cell</key>
 			<string>PSTitleValueCell</string>
 			<key>default</key>
-			<string>2.0.0</string>
+			<string>2.0.1</string>
 			<key>isStaticText</key>
 			<true/>
 			<key>key</key>
