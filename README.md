@@ -1,6 +1,6 @@
 # Safari Modernizer
 
-A jailbreak tweak that makes today's websites work, and look modern, in Safari on **iOS 15, 16 and 17**, and in some other browser apps (iCab, Firefox, Chrome, Brave, Edge, DuckDuckGo).
+A jailbreak tweak that makes today's websites work, and look modern, in Safari on **iOS 15, 16 and 17**, and in some other browser apps (iCab, Firefox, Chrome, Brave, Edge, DuckDuckGo, Aloha, and the in-app browsers of X, Facebook, Messenger, Instagram, Reddit, Discord, Telegram and Gmail).
 
 Many sites now use web features that only exist in newer Safari versions. On older iOS versions they load half-broken: blank pages, dead buttons, missing menus, wrong colors, or no styling at all. Safari Modernizer fills in only what your Safari is missing, right inside Safari, so those sites work again. On iOS 17 that is a short list (anchor-positioned menus, `light-dark()` and a few others); on iOS 15 it is a lot more.
 

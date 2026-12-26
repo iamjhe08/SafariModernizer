@@ -195,9 +195,76 @@ function causeOf(err) {
     return ' | cause: ' + (c.name || 'Error') + ': ' + String(c.message || c).slice(0, 100) + (c.stack ? ' < ' + cleanStack(c.stack, 4).slice(0, 300) + whereIn(c.stack, c.message) : '');
   } catch (x) { return ''; }
 }
+
+// Embedded pages (an artifact preview inside claude.ai, say) can't be read by
+// the shake of the page around them, so each frame sends a short summary up
+// to the top page, which adds it to the report.
+const frameNotes = new Map();
+function frameReport() {
+  const WORDS = /isn.?t supported|not supported|unsupported|update to ios|ios\s*2\d|26\.2|browser.{0,20}(old|outdated)/i;
+  const clip = (v, n) => String(v).replace(/\s+/g, ' ').slice(0, n);
+  const around = (src, i) => src.slice(Math.max(0, i - 300), i + 400).replace(/\s+/g, ' ');
+  const hits = [];
+  let scanned = 0, total = 0;
+  const send = () => {
+    try {
+      const o = { __sm: 'frame', host: location.host, href: clip(location.href, 140), t: [] };
+      const T = (name, fn) => { let r; try { r = fn(); } catch (e) { r = 'ERR ' + (e && e.name); } o.t.push(name + ': ' + clip(r, 60)); };
+      T('title', () => document.title);
+      T('text', () => (document.body ? document.body.innerText : ''));
+      T('size', () => innerWidth + 'x' + innerHeight);
+      T('ua', () => navigator.userAgent.replace(/^Mozilla\/5\.0 /, ''));
+      T('structuredClone/at/findLast/hasOwn', () => [typeof structuredClone, typeof [].at, typeof [].findLast, typeof Object.hasOwn].join(','));
+      T('withResolvers/fromAsync/groupBy', () => [typeof Promise.withResolvers, typeof Array.fromAsync, typeof Object.groupBy].join(','));
+      T('Set methods/iterator helpers', () => [typeof new Set().union, typeof (globalThis.Iterator && Iterator.prototype.map)].join(','));
+      T('Segmenter/DurationFormat/Temporal', () => [typeof Intl.Segmenter, typeof Intl.DurationFormat, typeof globalThis.Temporal].join(','));
+      T('CSS :has/nesting/oklch/@property', () => [CSS.supports('selector(:has(a))'), CSS.supports('selector(&)'), CSS.supports('color', 'oklch(50% .1 20)'), typeof CSS.registerProperty].join(','));
+      T('CSS anchor/field-sizing/text-wrap/scope', () => [CSS.supports('anchor-name', '--a'), CSS.supports('field-sizing', 'content'), CSS.supports('text-wrap', 'balance'), typeof CSSScopeRule].join(','));
+      T('view transitions/popover/dialog/webgpu', () => [typeof document.startViewTransition, 'popover' in HTMLElement.prototype, typeof HTMLDialogElement, typeof navigator.gpu].join(','));
+      T('lookbehind/static block', () => { new RegExp('(?<=a)b'); try { new Function('class A{static{}}'); return 'ok'; } catch (e) { return 'regex ok, Function blocked'; } });
+      o.scan = scanned + '/' + total;
+      o.hits = hits.slice(0, 6);
+      window.top.postMessage(o, '*');
+    } catch (e) {}
+  };
+  const scan = () => {
+    try {
+      [...document.scripts].forEach((sc, n) => {
+        if (sc.src) return;
+        const src = sc.textContent || '', m = WORDS.exec(src);
+        if (m && hits.length < 6) hits.push('inline #' + n + ' at ' + m.index + ': ' + around(src, m.index));
+      });
+      const urls = [...document.scripts].filter((x) => x.src).map((x) => x.src)
+        .concat([...document.querySelectorAll('link[rel=modulepreload]')].map((x) => x.href)).filter((u, i, a) => a.indexOf(u) === i).slice(0, 40);
+      total = urls.length;
+      urls.forEach((u) => {
+        fetch(u, { credentials: 'omit' }).then((r) => r.text()).then((txt) => {
+          const all = new RegExp(WORDS.source, 'gi'); let m, k = 0;
+          while ((m = all.exec(txt)) && k < 2) { k++; if (hits.length < 6) hits.push(u.split('/').pop().slice(0, 40) + ' at ' + m.index + ': ' + around(txt, m.index)); }
+          scanned++;
+        }, () => { scanned++; });
+      });
+    } catch (e) {}
+  };
+  const go = () => { send(); setTimeout(scan, 300); setTimeout(send, 2500); setTimeout(send, 6000); };
+  if (document.readyState === 'complete') setTimeout(go, 800); else addEventListener('load', () => setTimeout(go, 800));
+}
+function frameListener() {
+  addEventListener('message', (e) => {
+    try {
+      const d = e.data;
+      if (!d || d.__sm !== 'frame' || frameNotes.size > 12 && !frameNotes.has(d.href)) return;
+      frameNotes.set(d.href, {
+        host: String(d.host).slice(0, 80), t: (d.t || []).slice(0, 16).map((x) => String(x).slice(0, 220)),
+        scan: String(d.scan || '').slice(0, 12), hits: (d.hits || []).slice(0, 6).map((x) => String(x).slice(0, 800)),
+      });
+    } catch (x) {}
+  });
+}
 let unhandledUndefined = 0;
 export function startDebug() {
-  if (window.top !== window) return;
+  if (window.top !== window) { frameReport(); return; }
+  frameListener();
   smlog('Safari Modernizer ' + version + (iosVersion ? ' (iOS ' + iosVersion + ')' : '') + ' on ' + location.host);
   try { if (window.__smEnv && window.__smEnv.dbg) smlog('settings read: ' + JSON.stringify(window.__smEnv.dbg)); } catch (e) {}
   window.addEventListener('error', (e) => {
@@ -366,6 +433,13 @@ export function startDebug() {
       window.__smScan.out.slice(0, 26).forEach((x) => { t += '\n  ' + x; });
       if (!window.__smScan.out.length) t += '\n  no matches';
     }
+    t += '\n-- embedded frames (' + frameNotes.size + ') --';
+    if (!frameNotes.size) t += '\n  none reported yet: open the page, wait about 8 seconds, shake again';
+    frameNotes.forEach((f) => {
+      t += '\n  [' + f.host + '] scanned ' + f.scan;
+      f.t.forEach((x) => { t += '\n    ' + x; });
+      f.hits.forEach((x) => { t += '\n    HIT ' + x; });
+    });
     return t;
   };
   // Scripts that fail to load or parse never reach window.onerror: catch them on the way

@@ -309,12 +309,26 @@
 			<string>DuckDuckGo</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.t4mag0.safarimodernizer/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.t4mag0.safarimodernizer</string>
+			<key>key</key>
+			<string>app.com.alohabrowser.alohabrowser</string>
+			<key>label</key>
+			<string>Aloha</string>
+		</dict>
+		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>Apps with a built-in browser</string>
 			<key>footerText</key>
 			<string>Web pages opened inside these apps get the fixes too. Respring or reopen the app after changing this.</string>
+			<key>label</key>
+			<string>Apps with a built-in browser</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -523,6 +537,8 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>For troubleshooting only. Each switch is off by default. When on, that gesture copies a debug report to the clipboard and shows "report copied". Leave both off for normal use.</string>
 			<key>label</key>
 			<string>Tools</string>
 		</dict>
@@ -532,13 +548,27 @@
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>default</key>
-			<true/>
+			<false/>
 			<key>defaults</key>
 			<string>com.t4mag0.safarimodernizer</string>
 			<key>key</key>
-			<string>gesture</string>
+			<string>shake</string>
 			<key>label</key>
-			<string>Two-finger hold opens the log</string>
+			<string>Shake copies a debug report</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.t4mag0.safarimodernizer/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.t4mag0.safarimodernizer</string>
+			<key>key</key>
+			<string>hold</string>
+			<key>label</key>
+			<string>Two-finger hold copies a debug report</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -632,7 +662,7 @@
 			<key>cell</key>
 			<string>PSTitleValueCell</string>
 			<key>default</key>
-			<string>2.0.1</string>
+			<string>2.0.2</string>
 			<key>isStaticText</key>
 			<true/>
 			<key>key</key>

@@ -23,7 +23,9 @@ static id SMGet(NSString *key) {
 static NSArray<NSString *> *SMBrowserDomains(void) {
     return @[ @"com.apple.mobilesafari", @"com.apple.SafariViewService", @"com.visionnova.icab.mobileapp",
               @"org.mozilla.ios.Firefox", @"com.google.chrome.ios", @"com.brave.ios.browser",
-              @"com.microsoft.msedge", @"com.duckduckgo.mobile.ios" ];
+              @"com.microsoft.msedge", @"com.duckduckgo.mobile.ios", @"com.alohabrowser.alohabrowser",
+              @"com.atebits.Tweetie2", @"com.facebook.Facebook", @"com.facebook.Messenger", @"com.burbn.instagram",
+              @"com.reddit.Reddit", @"com.hammerandchisel.discord", @"ph.telegra.Telegraph", @"com.google.Gmail" ];
 }
 
 static void SMMirror(NSString *key, id value) {

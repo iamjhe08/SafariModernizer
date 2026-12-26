@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.2
+
+This update adds Aloha Browser, makes the debug gestures opt-in, and improves compatibility with RootHide.
+
+* Added support for Aloha Browser. It can be enabled or disabled individually in Settings.
+* The shake and two-finger-hold debug reports are now two separate switches in Settings, both off by default. When one is enabled, the report is copied to the clipboard and a "report copied" notice is shown, so nothing is copied unexpectedly.
+* Fixed settings not reaching sandboxed apps such as Aloha after a respring, a reboot or closing Settings. SpringBoard now keeps the switches available, so shake, hold and the per-app switches work reliably.
+* Fixed the per-app switches for the in-app browsers added in 2.0.1, which could not take effect in some apps.
+* The RootHide package is now built with RootHide's own toolchain instead of being repackaged from the rootless build, to address the "code signature invalid" error when opening the Settings pane.
+* Added an on-device report of embedded frames to the debug report.
+
 ## 2.0.1
 
 This update resolves a page-layout regression on GitHub introduced in 2.0.0 and extends support to the built-in browsers of popular apps.

@@ -30,6 +30,7 @@ static const void *kSMRealUAKey = &kSMRealUAKey;   // this tab currently sends S
 static NSString *const kSMHandlerName = @"__smcss";
 static const NSUInteger kSMMaxBytes = 12 * 1024 * 1024;
 
+static const void *kSMAppUAKey = &kSMAppUAKey;     // the ID string the app itself set, before the tweak raised its version numbers
 static const void *kSMSetUAKey = &kSMSetUAKey;     // the ID string the tweak itself put on this tab
 static const void *kSMScriptsKey = &kSMScriptsKey; // our WKUserScripts on this controller
 
@@ -90,6 +91,8 @@ static NSDictionary *SMReadPrefs(void) {
         notify_get_state(stateTok, &st);
         NSDictionary *u = SMUnpackState(st);
         if (u) { gPrefsSrc = @"notify state"; return u; }
+        // Nothing published yet: ask SpringBoard to publish; the next refresh picks it up
+        notify_post(SM_NOTIFY_REQUEST);
     }
     gPrefsSrc = @"none (using defaults)";
     return @{};
@@ -179,9 +182,38 @@ static NSString *SMModernUA(void) {
 // Put an ID on a tab and remember that it was ours (nil = the app's own)
 static NSMutableSet<NSString *> *gOurUAs;   // every ID string the tweak has handed out
 
+// Apps like Aloha set their own Safari-style ID (old iOS and Safari numbers plus
+// their own name tag). Sites then send the old page. Raise only the iOS and
+// Safari version numbers to the modern ones and keep the rest, including the
+// app's tag. IDs that are not Safari-style (Chrome, Firefox and so on) are left alone.
+static NSString *SMUpgradeAppUA(NSString *ua) {
+    if (!ua.length) return nil;
+    // Off unless asked for: on an older engine, a newer ID than the engine can back up
+    // makes Google and Cloudflare treat the browser as a bot. (Not offered in Settings: Google blocked it.)
+    return nil;   // kept for reference; unreachable code below is disabled
+    NSString *modern = SMModernUA();
+    if (!modern.length || [SMPrefString(@"uaMode", @"modern") isEqualToString:@"custom"]) return nil;
+    NSRegularExpression *osRe = [NSRegularExpression regularExpressionWithPattern:@"CPU iPhone OS \\d+_\\d+(_\\d+)? like Mac OS X" options:0 error:nil];
+    NSRegularExpression *verRe = [NSRegularExpression regularExpressionWithPattern:@"Version/\\d+(\\.\\d+)*" options:0 error:nil];
+    NSRange all = NSMakeRange(0, ua.length);
+    if (![osRe firstMatchInString:ua options:0 range:all] || ![verRe firstMatchInString:ua options:0 range:all] || [ua rangeOfString:@"Safari/"].location == NSNotFound) return nil;
+    NSTextCheckingResult *mo = [osRe firstMatchInString:modern options:0 range:NSMakeRange(0, modern.length)];
+    NSTextCheckingResult *mv = [verRe firstMatchInString:modern options:0 range:NSMakeRange(0, modern.length)];
+    if (!mo || !mv) return nil;   // a desktop-style modern ID: nothing to copy numbers from
+    NSString *out = [osRe stringByReplacingMatchesInString:ua options:0 range:all withTemplate:[modern substringWithRange:mo.range]];
+    out = [verRe stringByReplacingMatchesInString:out options:0 range:NSMakeRange(0, out.length) withTemplate:[modern substringWithRange:mv.range]];
+    return [out isEqualToString:ua] ? nil : out;
+}
+
 static void SMSetTabUA(WKWebView *wv, NSString *ua) {
     if (ua.length) { if (!gOurUAs) gOurUAs = [NSMutableSet set]; [gOurUAs addObject:ua]; }
     objc_setAssociatedObject(wv, kSMSetUAKey, ua, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    if (!ua.length) {
+        // Giving the tab back to the app: its own ID if it had set one
+        NSString *app = objc_getAssociatedObject(wv, kSMAppUAKey);
+        objc_setAssociatedObject(wv, kSMAppUAKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
+        if (app.length) { wv.customUserAgent = app; return; }
+    }
     wv.customUserAgent = ua ?: @"";
 }
 
@@ -581,7 +613,7 @@ static NSString *SMEnvSource(void) {
         @"anchor": @(SMPrefBool(@"anchor", YES)),
         @"esm": @(SMPrefBool(@"esm", YES)),
         @"scriptfix": @(SMPrefBool(@"scriptfix", YES)),
-        @"gesture": @(SMPrefBool(@"gesture", YES)),
+        @"gesture": @(SMPrefBool(@"hold", NO)),
         @"syslog": @(SMPrefBool(@"syslog", NO)),
         @"freeze": @(SMPrefBool(@"freeze", YES)),
         @"only": @(SMOnlyListed()),
@@ -672,7 +704,13 @@ static void SMApplyPrefs(void) {
         BOOL real = [objc_getAssociatedObject(wv, kSMRealUAKey) boolValue];
         if (modern.length) {
             // On (or changed ID): tabs without an ID of their own, or with one the tweak set, get the new one
-            if (!wv.customUserAgent.length || (mine.length && !real && ![mine isEqualToString:modern])) SMSetTabUA(wv, modern);
+            NSString *app = objc_getAssociatedObject(wv, kSMAppUAKey);
+            NSString *want = app.length ? (SMUpgradeAppUA(app) ?: modern) : modern;   // an app's own tag stays
+            if (!wv.customUserAgent.length || (mine.length && !real && ![mine isEqualToString:want])) {
+                if (app.length) objc_setAssociatedObject(wv, kSMAppUAKey, app, OBJC_ASSOCIATION_COPY_NONATOMIC);
+                SMSetTabUA(wv, want);
+                if (app.length) objc_setAssociatedObject(wv, kSMAppUAKey, app, OBJC_ASSOCIATION_COPY_NONATOMIC);
+            }
         } else if (mine.length && !real) {
             SMSetTabUA(wv, nil);   // off or "real": give the tab the app's own ID back
         }
@@ -704,6 +742,10 @@ static void SMSyncTab(WKWebView *wv) {
     NSString *cur = wv.customUserAgent;
     if (modern.length) {
         if (!cur.length) SMSetTabUA(wv, modern);
+        else if (!real && ![gOurUAs containsObject:cur]) {
+            NSString *up = SMUpgradeAppUA(cur);
+            if (up.length) { objc_setAssociatedObject(wv, kSMAppUAKey, cur, OBJC_ASSOCIATION_COPY_NONATOMIC); SMSetTabUA(wv, up); }
+        }
     } else if (!real && (mine.length || (cur.length && [gOurUAs containsObject:cur]))) {
         SMSetTabUA(wv, nil);
     }
@@ -742,6 +784,32 @@ static void SMNotify(NSString *msg, UINotificationFeedbackType kind) {
         @try { UIPasteboard.generalPasteboard.string = msg; } @catch (id e) {}
         UINotificationFeedbackGenerator *f = [UINotificationFeedbackGenerator new];
         [f notificationOccurred:kind];
+        // Never copy silently: show a short note on screen too
+        @try {
+            UIWindow *win = nil;
+            for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) {
+                if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+                for (UIWindow *w in ((UIWindowScene *)sc).windows) if (w.isKeyWindow) { win = w; break; }
+                if (win) break;
+            }
+            if (win) {
+                UILabel *t = [UILabel new];
+                t.text = @"  Safari Modernizer: report copied  ";
+                t.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+                t.textColor = UIColor.whiteColor;
+                t.backgroundColor = [UIColor colorWithWhite:0.1 alpha:0.9];
+                t.layer.cornerRadius = 15; t.layer.masksToBounds = YES;
+                [t sizeToFit];
+                CGRect r = t.frame; r.size.height = 30; r.size.width += 8;
+                r.origin.x = (win.bounds.size.width - r.size.width) / 2;
+                r.origin.y = win.safeAreaInsets.top + 12;
+                t.frame = r; t.alpha = 0;
+                [win addSubview:t];
+                [UIView animateWithDuration:0.2 animations:^{ t.alpha = 1; } completion:^(BOOL d) {
+                    [UIView animateWithDuration:0.3 delay:1.8 options:0 animations:^{ t.alpha = 0; } completion:^(BOOL d2) { [t removeFromSuperview]; }];
+                }];
+            }
+        } @catch (id e) {}
     });
 }
 
@@ -786,7 +854,7 @@ static void SMReport(WKWebView *wv) {
 
 static const void *kSMHoldKey = &kSMHoldKey;
 static void SMAddHold(WKWebView *wv) {
-    if (!SMPrefBool(@"gesture", YES)) return;
+    if (!SMPrefBool(@"hold", NO)) return;
     if (objc_getAssociatedObject(wv, kSMHoldKey)) return;
     UILongPressGestureRecognizer *g = [[UILongPressGestureRecognizer alloc] initWithTarget:[SMHoldHandler shared] action:@selector(held:)];
     g.numberOfTouchesRequired = 2;
@@ -815,7 +883,7 @@ static WKWebView *SMFrontWebView(void) {
 %hook UIWindow
 - (void)motionEnded:(UIEventSubtype)motion withEvent:(UIEvent *)event {
     %orig;
-    if (motion == UIEventSubtypeMotionShake && SMPrefBool(@"gesture", YES)) {
+    if (motion == UIEventSubtypeMotionShake && SMPrefBool(@"shake", NO)) {
         WKWebView *w = SMFrontWebView();
         if (w) { SMReport(w); }
         else {
@@ -856,6 +924,16 @@ static WKWebView *SMFrontWebView(void) {
     if (ua.length && [gOurUAs containsObject:ua] && !SMModernUA() && ![objc_getAssociatedObject(self, kSMRealUAKey) boolValue]) ua = @"";
     // Empty means "the app's default": keep it on a site set to the real ID,
     // or when Settings says to send the real one
+    if (ua.length && ![gOurUAs containsObject:ua] && ![objc_getAssociatedObject(self, kSMRealUAKey) boolValue]) {
+        NSString *up = SMUpgradeAppUA(ua);
+        if (up.length) {
+            objc_setAssociatedObject(self, kSMAppUAKey, ua, OBJC_ASSOCIATION_COPY_NONATOMIC);
+            if (!gOurUAs) gOurUAs = [NSMutableSet set];
+            [gOurUAs addObject:up];
+            objc_setAssociatedObject(self, kSMSetUAKey, up, OBJC_ASSOCIATION_COPY_NONATOMIC);
+            ua = up;
+        }
+    }
     NSString *modern = SMModernUA();
     BOOL keepReal = !ua.length && (!modern || [objc_getAssociatedObject(self, kSMRealUAKey) boolValue]);
     if (!ua.length && !keepReal) objc_setAssociatedObject(self, kSMSetUAKey, modern, OBJC_ASSOCIATION_COPY_NONATOMIC);
@@ -936,9 +1014,41 @@ static BOOL SMGuardAllowsLaunch(NSString *bid) {
 // Loaded only into the browser apps listed in SafariModernizer.plist. Not
 // every app that uses WebKit: that also loads it into WebKit's own helper
 // processes, which broke Safari. Each app can be switched off in Settings.
+// ---- SpringBoard: keeps the Settings copy alive for sandboxed apps ----
+// Apps like Aloha cannot read the preferences file, so they read the switches
+// from the notification service. That copy disappears when Settings closes and
+// no app is holding it. SpringBoard runs all the time and can read the file, so
+// it publishes the copy at start, whenever Settings changes, and when an app asks.
+static int gHoldTok = -1;
+
+static void SMHoldPublish(void) {
+    @autoreleasepool {
+        CFPreferencesAppSynchronize(CFSTR(SM_DOMAIN));
+        NSMutableDictionary *p = [NSMutableDictionary dictionary];
+        for (NSString *k in [SMStateBoolKeys() arrayByAddingObjectsFromArray:@[ @"siteScope", @"uaMode", @"uaDevice", @"defaultMode" ]]) {
+            id v = (__bridge_transfer id)CFPreferencesCopyAppValue((__bridge CFStringRef)k, CFSTR(SM_DOMAIN));
+            if (v) p[k] = v;
+        }
+        if (gHoldTok < 0 && notify_register_check(SM_STATE_NAME, &gHoldTok) != NOTIFY_STATUS_OK) gHoldTok = -1;
+        if (gHoldTok >= 0) { notify_set_state(gHoldTok, SMPackState(p)); notify_post(SM_STATE_NAME); }
+    }
+}
+
+static void SMHoldCallback(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef i) {
+    dispatch_async(dispatch_get_main_queue(), ^{ SMHoldPublish(); });
+}
+
 %ctor {
     @autoreleasepool {
         NSString *bid = [NSBundle mainBundle].bundleIdentifier ?: @"?";
+        if ([bid isEqualToString:@"com.apple.springboard"]) {
+            // Nothing is hooked here; this only holds the switches for the browser apps
+            SMHoldPublish();
+            CFNotificationCenterRef dc = CFNotificationCenterGetDarwinNotifyCenter();
+            CFNotificationCenterAddObserver(dc, NULL, SMHoldCallback, CFSTR(SM_NOTIFY_PREFS), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+            CFNotificationCenterAddObserver(dc, NULL, SMHoldCallback, CFSTR(SM_NOTIFY_REQUEST), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+            return;
+        }
         gPrefs = SMReadPrefs();
         gBid = bid;
         // The hooks always go in; "off" in Settings just means nothing is injected
